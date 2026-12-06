@@ -1,0 +1,64 @@
+# opencode session launcher
+
+A standalone Windows desktop browser for OpenCode session data, with permanent cleanup of unwanted sessions.
+
+## What it does
+
+- Lists session title, ID, and project path in a table on the left.
+- Wraps long titles instead of shortening them with an ellipsis.
+- Searches sessions by title, ID, or project path.
+- Shows the selected conversation in a scrollable panel on the right; the panel starts empty and never auto-selects a row, including after refresh or while searching.
+- Hides tool, reasoning, or system entries with three independent toggles; all three are on by default, so only user and assistant messages show until a toggle is turned off.
+- Opens a session in a new terminal at its project path.
+- Selects rows like Explorer: left-click selects one, Ctrl+left-click toggles rows, Shift+left-click selects a range, Ctrl+A selects all.
+- Deletes sessions permanently from the right-click menu or with the Del key.
+
+## Permanent delete
+
+Right-click one or more selected rows and choose **Delete session(s) permanently**, or press Del. A confirmation dialog shows how many sessions and messages will be removed, with the option defaulting to No.
+
+Deletion runs in one transaction per database: the live OpenCode database first, then the workspace copy. Sessions and their messages are removed from both, so a later refresh does not bring them back. The change also applies in OpenCode itself and cannot be undone.
+
+Do not delete a session you are actively using in OpenCode. There is no automatic active-session protection; the confirmation dialog is the safeguard.
+
+## Browsing data
+
+Browsing reads only `data\opencode-snapshot.db`, a copied workspace database. The table and conversation view never query the live OpenCode database, and browsing connections are read-only.
+
+## Refresh the copy
+
+Inside the application, click **Refresh copy**.
+
+Alternatively, run:
+
+```text
+refresh-opencode-snapshot.bat
+```
+
+The refresh discovers the source path with `opencode debug paths db`, opens it read-only, creates a consistent SQLite online backup, validates the new file, and only then replaces the previous workspace copy. The live database is never modified by a refresh.
+
+Generated private data lives in `data\` and is excluded by `.gitignore`.
+
+## Build
+
+```powershell
+.\build.ps1
+```
+
+The single-file application is created at:
+
+```text
+dist\opencode-session.exe
+```
+
+## Run
+
+```powershell
+.\dist\opencode-session.exe
+```
+
+The executable includes its .NET runtime and SQLite native library. The target Windows PC does not need a separate .NET installation.
+
+The application icon source is `assets\app-icon.png`; Windows uses the packaged `assets\app-icon.ico`.
+
+See [`TEMPLATE_GUIDE.md`](TEMPLATE_GUIDE.md) for the folder structure and standalone Windows template details.

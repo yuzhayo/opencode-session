@@ -1,0 +1,12 @@
+bin/
+obj/
+dist/
+data/
+*.user
+*.suo
+
+# Agent scratch space. Disposable by definition - see the global AGENTS.md
+# rule "AGENT TEMP GOES IN THE WORKSPACE, NEVER IN DEEP C:". Never commit
+# anything under it.
+.agents-temp/
+desktop.ini

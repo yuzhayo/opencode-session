@@ -1,0 +1,552 @@
+namespace opencodesessionlauncher;
+
+internal sealed class SessionSummaryEventArgs : EventArgs
+{
+    public SessionSummaryEventArgs(SessionSummary session)
+    {
+        Session = session;
+    }
+
+    public SessionSummary Session { get; }
+}
+
+internal sealed class SessionsDeleteRequestedEventArgs : EventArgs
+{
+    public SessionsDeleteRequestedEventArgs(IReadOnlyList<SessionSummary> sessions)
+    {
+        Sessions = sessions;
+    }
+
+    public IReadOnlyList<SessionSummary> Sessions { get; }
+}
+
+internal sealed class SessionListPanel : UserControl
+{
+    private const string OpenColumnName = "open-session";
+
+    private readonly Button _refreshButton;
+    private readonly TextBox _searchBox;
+    private readonly Label _statusLabel;
+    private readonly DataGridView _sessionTable;
+    private readonly ToolStripMenuItem _deleteMenuItem;
+
+    private IReadOnlyList<SessionSummary> _allSessions = [];
+    private DateTimeOffset? _snapshotUpdatedAt;
+    private bool _isPopulating;
+    private int _anchorRowIndex = -1;
+
+    public SessionListPanel()
+    {
+        BackColor = LauncherTheme.PanelBackground;
+
+        _refreshButton = CreateRefreshButton();
+        _searchBox = CreateSearchBox();
+        _statusLabel = CreateStatusLabel();
+        _sessionTable = CreateSessionTable();
+
+        _deleteMenuItem = new ToolStripMenuItem
+        {
+            Name = "DeleteSessionsMenuItem",
+            Text = "Delete session permanently"
+        };
+        _deleteMenuItem.Click += (_, _) => RequestDeleteOfSelected();
+        var contextMenu = new ContextMenuStrip();
+        contextMenu.Items.Add(_deleteMenuItem);
+        LauncherTheme.ApplyDarkMenu(contextMenu);
+        _sessionTable.ContextMenuStrip = contextMenu;
+
+        var searchHost = new Panel
+        {
+            Dock = DockStyle.Left,
+            Width = 260,
+            Padding = new Padding(8, 1, 0, 0),
+            BackColor = LauncherTheme.PanelBackground
+        };
+        searchHost.Controls.Add(_searchBox);
+
+        var toolbar = new Panel
+        {
+            Dock = DockStyle.Top,
+            Height = 48,
+            Padding = new Padding(10, 8, 10, 7),
+            BackColor = LauncherTheme.PanelBackground
+        };
+
+        toolbar.Controls.Add(_statusLabel);
+        toolbar.Controls.Add(searchHost);
+        toolbar.Controls.Add(_refreshButton);
+
+        Controls.Add(_sessionTable);
+        Controls.Add(toolbar);
+
+        _refreshButton.Click += (_, _) => RefreshRequested?.Invoke(this, EventArgs.Empty);
+        _searchBox.TextChanged += (_, _) => ApplyFilter();
+        _sessionTable.SelectionChanged += HandleSelectionChanged;
+        _sessionTable.CellContentClick += HandleCellContentClick;
+        _sessionTable.CellMouseDown += HandleCellMouseDown;
+        _sessionTable.KeyDown += HandleTableKeyDown;
+    }
+
+    public event EventHandler? RefreshRequested;
+
+    public event EventHandler<SessionSummaryEventArgs>? SessionSelected;
+
+    public event EventHandler? SessionSelectionCleared;
+
+    public event EventHandler<SessionSummaryEventArgs>? OpenRequested;
+
+    public event EventHandler<SessionsDeleteRequestedEventArgs>? SessionsDeleteRequested;
+
+    public void SetSessions(
+        IReadOnlyList<SessionSummary> sessions,
+        string? sessionToReselect,
+        DateTimeOffset? snapshotUpdatedAt)
+    {
+        _allSessions = sessions;
+        _snapshotUpdatedAt = snapshotUpdatedAt;
+        ApplyFilter(sessionToReselect);
+    }
+
+    public void SetStatus(string status)
+    {
+        _statusLabel.Text = status;
+    }
+
+    public void SetBusy(bool isBusy)
+    {
+        _refreshButton.Enabled = !isBusy;
+        _searchBox.Enabled = !isBusy;
+        _sessionTable.Enabled = !isBusy;
+        _refreshButton.Text = isBusy ? "Refreshing…" : "Refresh copy";
+        Cursor = isBusy ? Cursors.WaitCursor : Cursors.Default;
+    }
+
+    public void RemoveSessions(
+        IReadOnlyList<string> sessionIds,
+        string? sessionToKeep)
+    {
+        var removed = new HashSet<string>(sessionIds, StringComparer.Ordinal);
+        _allSessions = _allSessions
+            .Where(session => !removed.Contains(session.Id))
+            .ToArray();
+
+        var rowsToRemove = _sessionTable.Rows
+            .Cast<DataGridViewRow>()
+            .Where(row => row.Tag is SessionSummary session
+                && removed.Contains(session.Id))
+            .ToArray();
+
+        foreach (var row in rowsToRemove)
+        {
+            _sessionTable.Rows.Remove(row);
+        }
+
+        _sessionTable.CurrentCell = null;
+        _sessionTable.ClearSelection();
+
+        ApplyFilter(
+            sessionToKeep is not null && !removed.Contains(sessionToKeep)
+                ? sessionToKeep
+                : null);
+    }
+
+    private void ApplyFilter(string? preferredSessionId = null)
+    {
+        preferredSessionId ??=
+            (_sessionTable.CurrentRow?.Tag as SessionSummary)?.Id;
+
+        var searchText = _searchBox.Text.Trim();
+        var visibleSessions = string.IsNullOrWhiteSpace(searchText)
+            ? _allSessions
+            : _allSessions
+                .Where(session => SessionSearch.Matches(session, searchText))
+                .ToArray();
+
+        PopulateTable(visibleSessions, preferredSessionId);
+        UpdateStatus(visibleSessions.Count);
+    }
+
+    private void PopulateTable(
+        IReadOnlyList<SessionSummary> sessions,
+        string? sessionToReselect)
+    {
+        _isPopulating = true;
+        _sessionTable.SuspendLayout();
+
+        DataGridViewRow? rowToSelect = null;
+        try
+        {
+            _sessionTable.Rows.Clear();
+            _sessionTable.ClearSelection();
+
+            foreach (var session in sessions)
+            {
+                var rowIndex = _sessionTable.Rows.Add(
+                    session.Title,
+                    session.Id,
+                    session.Directory,
+                    "Open");
+
+                var row = _sessionTable.Rows[rowIndex];
+                row.Tag = session;
+                row.Cells[0].ToolTipText = BuildTitleToolTip(session);
+
+                if (string.Equals(
+                        session.Id,
+                        sessionToReselect,
+                        StringComparison.Ordinal))
+                {
+                    rowToSelect = row;
+                }
+            }
+
+            if (rowToSelect is not null)
+            {
+                _sessionTable.ClearSelection();
+                rowToSelect.Selected = true;
+                _sessionTable.CurrentCell = rowToSelect.Cells[0];
+            }
+        }
+        finally
+        {
+            _sessionTable.ResumeLayout();
+        }
+
+        if (rowToSelect is null)
+        {
+            _sessionTable.CurrentCell = null;
+            _sessionTable.ClearSelection();
+
+            // The grid re-selects its first row when it receives focus after
+            // layout, so the blank state is re-applied once the message loop
+            // settles.
+            BeginInvoke(() =>
+            {
+                if (_isPopulating)
+                {
+                    return;
+                }
+
+                _isPopulating = true;
+                try
+                {
+                    _sessionTable.CurrentCell = null;
+                    _sessionTable.ClearSelection();
+                }
+                finally
+                {
+                    _isPopulating = false;
+                }
+            });
+        }
+
+        _isPopulating = false;
+
+        if (_sessionTable.CurrentRow?.Tag is SessionSummary selectedSession)
+        {
+            SessionSelected?.Invoke(
+                this,
+                new SessionSummaryEventArgs(selectedSession));
+        }
+        else
+        {
+            SessionSelectionCleared?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    private void UpdateStatus(int visibleSessionCount)
+    {
+        var updatedText = _snapshotUpdatedAt is null
+            ? "snapshot time unavailable"
+            : $"snapshot {_snapshotUpdatedAt:yyyy-MM-dd HH:mm:ss}";
+
+        var countText = visibleSessionCount == _allSessions.Count
+            ? $"{_allSessions.Count:N0} sessions"
+            : $"{visibleSessionCount:N0} of {_allSessions.Count:N0} sessions";
+
+        _statusLabel.Text = $"{countText}  ·  {updatedText}";
+    }
+
+    private static string BuildTitleToolTip(SessionSummary session)
+    {
+        var type = session.IsChildSession
+            ? "Child session"
+            : "Top-level session";
+        var archived = session.IsArchived ? " · Archived" : string.Empty;
+        return $"{session.Title}\n{type}{archived}";
+    }
+
+    private static Button CreateRefreshButton()
+    {
+        return new Button
+        {
+            Name = "RefreshSnapshotButton",
+            Dock = DockStyle.Left,
+            Width = 118,
+            Text = "Refresh copy",
+            FlatStyle = FlatStyle.Flat,
+            BackColor = LauncherTheme.RaisedBackground,
+            ForeColor = LauncherTheme.PrimaryText,
+            Font = new Font("Segoe UI", 9F, FontStyle.Bold),
+            Cursor = Cursors.Hand,
+            TabIndex = 0
+        };
+    }
+
+    private static TextBox CreateSearchBox()
+    {
+        return new TextBox
+        {
+            Name = "SessionSearchBox",
+            Dock = DockStyle.Fill,
+            PlaceholderText = "Search title, ID, or path…",
+            BackColor = LauncherTheme.RaisedBackground,
+            ForeColor = LauncherTheme.PrimaryText,
+            BorderStyle = BorderStyle.FixedSingle,
+            Font = new Font("Segoe UI", 9F),
+            TabIndex = 1
+        };
+    }
+
+    private static Label CreateStatusLabel()
+    {
+        return new Label
+        {
+            Dock = DockStyle.Fill,
+            Padding = new Padding(14, 2, 0, 0),
+            TextAlign = ContentAlignment.MiddleLeft,
+            AutoEllipsis = true,
+            ForeColor = LauncherTheme.SecondaryText,
+            Font = new Font("Segoe UI", 9F),
+            Text = "No snapshot loaded"
+        };
+    }
+
+    private static DataGridView CreateSessionTable()
+    {
+        var table = new DataGridView
+        {
+            Name = "SessionTable",
+            Dock = DockStyle.Fill,
+            BackgroundColor = LauncherTheme.PanelBackground,
+            BorderStyle = BorderStyle.None,
+            GridColor = LauncherTheme.Border,
+            ReadOnly = true,
+            AllowUserToAddRows = false,
+            AllowUserToDeleteRows = false,
+            AllowUserToResizeRows = false,
+            AutoGenerateColumns = false,
+            AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.DisplayedCellsExceptHeaders,
+            MultiSelect = true,
+            RowHeadersVisible = false,
+            SelectionMode = DataGridViewSelectionMode.FullRowSelect,
+            CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal,
+            ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.Single,
+            EnableHeadersVisualStyles = false,
+            ClipboardCopyMode = DataGridViewClipboardCopyMode.EnableWithoutHeaderText,
+            TabIndex = 2
+        };
+
+        table.ColumnHeadersDefaultCellStyle = new DataGridViewCellStyle
+        {
+            BackColor = LauncherTheme.RaisedBackground,
+            ForeColor = LauncherTheme.PrimaryText,
+            SelectionBackColor = LauncherTheme.RaisedBackground,
+            SelectionForeColor = LauncherTheme.PrimaryText,
+            Font = new Font("Segoe UI", 9F, FontStyle.Bold),
+            Padding = new Padding(5),
+            Alignment = DataGridViewContentAlignment.MiddleLeft
+        };
+        table.ColumnHeadersHeight = 36;
+        table.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing;
+
+        table.DefaultCellStyle = new DataGridViewCellStyle
+        {
+            BackColor = LauncherTheme.PanelBackground,
+            ForeColor = LauncherTheme.PrimaryText,
+            SelectionBackColor = LauncherTheme.Selection,
+            SelectionForeColor = LauncherTheme.PrimaryText,
+            Font = new Font("Segoe UI", 9F),
+            Padding = new Padding(5, 3, 5, 3),
+            WrapMode = DataGridViewTriState.False
+        };
+        table.RowTemplate.Height = 36;
+
+        table.Columns.Add(new DataGridViewTextBoxColumn
+        {
+            Name = "session-title",
+            HeaderText = "Session title",
+            AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill,
+            FillWeight = 34,
+            MinimumWidth = 165,
+            DefaultCellStyle = new DataGridViewCellStyle
+            {
+                WrapMode = DataGridViewTriState.True
+            }
+        });
+        table.Columns.Add(new DataGridViewTextBoxColumn
+        {
+            Name = "session-id",
+            HeaderText = "Session ID",
+            Width = 220,
+            MinimumWidth = 160
+        });
+        table.Columns.Add(new DataGridViewTextBoxColumn
+        {
+            Name = "session-path",
+            HeaderText = "Session path",
+            AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill,
+            FillWeight = 42,
+            MinimumWidth = 190
+        });
+        table.Columns.Add(new DataGridViewButtonColumn
+        {
+            Name = OpenColumnName,
+            HeaderText = string.Empty,
+            Width = 72,
+            MinimumWidth = 72,
+            FlatStyle = FlatStyle.Flat,
+            UseColumnTextForButtonValue = false,
+            DefaultCellStyle = new DataGridViewCellStyle
+            {
+                BackColor = LauncherTheme.RaisedBackground,
+                ForeColor = LauncherTheme.PrimaryText,
+                SelectionBackColor = LauncherTheme.Accent,
+                SelectionForeColor = Color.Black,
+                Alignment = DataGridViewContentAlignment.MiddleCenter
+            }
+        });
+
+        return table;
+    }
+
+    private void HandleSelectionChanged(object? sender, EventArgs e)
+    {
+        if (!_isPopulating
+            && _sessionTable.CurrentRow?.Tag is SessionSummary session)
+        {
+            SessionSelected?.Invoke(
+                this,
+                new SessionSummaryEventArgs(session));
+        }
+    }
+
+    private void HandleCellContentClick(
+        object? sender,
+        DataGridViewCellEventArgs e)
+    {
+        if (e.RowIndex < 0
+            || _sessionTable.Columns[e.ColumnIndex].Name != OpenColumnName
+            || _sessionTable.Rows[e.RowIndex].Tag is not SessionSummary session)
+        {
+            return;
+        }
+
+        OpenRequested?.Invoke(
+            this,
+            new SessionSummaryEventArgs(session));
+    }
+
+    private void HandleCellMouseDown(
+        object? sender,
+        DataGridViewCellMouseEventArgs e)
+    {
+        if (e.RowIndex < 0)
+        {
+            return;
+        }
+
+        if (e.Button == MouseButtons.Right)
+        {
+            var rightClickedRow = _sessionTable.Rows[e.RowIndex];
+            if (!rightClickedRow.Selected)
+            {
+                // Explorer rule: right-clicking an unselected row selects only it.
+                _sessionTable.ClearSelection();
+                rightClickedRow.Selected = true;
+                _sessionTable.CurrentCell =
+                    rightClickedRow.Cells[Math.Max(e.ColumnIndex, 0)];
+            }
+
+            UpdateDeleteMenuItemText();
+            return;
+        }
+
+        if (e.Button != MouseButtons.Left)
+        {
+            return;
+        }
+
+        if ((ModifierKeys & Keys.Shift) == Keys.Shift && _anchorRowIndex >= 0)
+        {
+            // DataGridView has no native Shift+click range selection. The grid
+            // clears the selection during its own click processing, so the
+            // range from the anchor row is applied once that has finished.
+            var fromRowIndex = _anchorRowIndex;
+            var toRowIndex = e.RowIndex;
+            var columnIndex = Math.Max(e.ColumnIndex, 0);
+            BeginInvoke(() =>
+            {
+                SelectRange(fromRowIndex, toRowIndex);
+                _sessionTable.CurrentCell =
+                    _sessionTable.Rows[toRowIndex].Cells[columnIndex];
+            });
+        }
+        else
+        {
+            _anchorRowIndex = e.RowIndex;
+        }
+    }
+
+    private void HandleTableKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.KeyCode == Keys.Delete && _sessionTable.SelectedRows.Count > 0)
+        {
+            e.SuppressKeyPress = true;
+            RequestDeleteOfSelected();
+        }
+        else if (e.Control && e.KeyCode == Keys.A)
+        {
+            e.SuppressKeyPress = true;
+            _anchorRowIndex = 0;
+            _sessionTable.SelectAll();
+        }
+    }
+
+    private void SelectRange(int fromRowIndex, int toRowIndex)
+    {
+        var start = Math.Min(fromRowIndex, toRowIndex);
+        var end = Math.Min(
+            Math.Max(fromRowIndex, toRowIndex),
+            _sessionTable.Rows.Count - 1);
+
+        for (var i = start; i <= end; i++)
+        {
+            _sessionTable.Rows[i].Selected = true;
+        }
+    }
+
+    private void UpdateDeleteMenuItemText()
+    {
+        var count = _sessionTable.SelectedRows.Count;
+        _deleteMenuItem.Text = count == 1
+            ? "Delete session permanently"
+            : $"Delete {count} sessions permanently";
+    }
+
+    private void RequestDeleteOfSelected()
+    {
+        var sessions = _sessionTable.SelectedRows
+            .Cast<DataGridViewRow>()
+            .Select(row => row.Tag)
+            .OfType<SessionSummary>()
+            .ToArray();
+
+        if (sessions.Length > 0)
+        {
+            SessionsDeleteRequested?.Invoke(
+                this,
+                new SessionsDeleteRequestedEventArgs(sessions));
+        }
+    }
+}
