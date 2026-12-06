@@ -8,6 +8,9 @@ internal sealed class SessionLauncherWindow : Form
     private readonly SessionDeleteService _deleteService;
     private readonly SessionListPanel _sessionList;
     private readonly ConversationPanel _conversation;
+    private readonly SplitContainer _splitView;
+    private readonly LauncherStateStore _stateStore;
+    private readonly LauncherState _state;
 
     private CancellationTokenSource? _conversationLoad;
     private SessionSummary? _selectedSession;
@@ -24,18 +27,20 @@ internal sealed class SessionLauncherWindow : Form
         _repository = repository;
         _sessionLauncher = sessionLauncher;
         _deleteService = deleteService;
+        _stateStore = stateStore;
+        _state = stateStore.Load();
 
         WindowsDarkScrollBar.EnableProcessDarkMode();
 
         Text = $"opencode session {GetDisplayVersion()}";
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(1500, 850);
+        ClientSize = new Size(1783, 850);
         MinimumSize = new Size(1000, 600);
         BackColor = LauncherTheme.WindowBackground;
         Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath)
             ?? SystemIcons.Application;
 
-        _sessionList = new SessionListPanel(stateStore)
+        _sessionList = new SessionListPanel(_state)
         {
             Dock = DockStyle.Fill
         };
@@ -56,9 +61,12 @@ internal sealed class SessionLauncherWindow : Form
             Panel2MinSize = 400,
             BackColor = LauncherTheme.Border
         };
+        _splitView = splitView;
         splitView.Panel1.Controls.Add(_sessionList);
         splitView.Panel2.Controls.Add(_conversation);
         Controls.Add(splitView);
+
+        ApplyWindowState(_state);
 
         _sessionList.RefreshRequested += HandleRefreshRequested;
         _sessionList.SessionSelected += HandleSessionSelected;
@@ -75,10 +83,93 @@ internal sealed class SessionLauncherWindow : Form
         WindowsDarkTitleBar.Apply(Handle);
     }
 
+    protected override void OnLoad(EventArgs e)
+    {
+        base.OnLoad(e);
+        ApplySplitterDistance(_state);
+    }
+
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
-        _sessionList.SaveState();
+        _sessionList.CaptureState(_state);
+
+        _state.WindowMaximized = WindowState == FormWindowState.Maximized;
+        var normalBounds = WindowState == FormWindowState.Normal
+            ? Bounds
+            : RestoreBounds;
+        _state.WindowLeft = normalBounds.Left;
+        _state.WindowTop = normalBounds.Top;
+        _state.WindowWidth = normalBounds.Width;
+        _state.WindowHeight = normalBounds.Height;
+        _state.SplitterDistance = _splitView.SplitterDistance;
+
+        _stateStore.Save(_state);
         base.OnFormClosing(e);
+    }
+
+    private void ApplyWindowState(LauncherState state)
+    {
+        // Restore the frame only when a usable saved rectangle still lands on a
+        // current screen; otherwise keep the centred default.
+        if (state.WindowWidth is int width
+            && state.WindowHeight is int height
+            && state.WindowLeft is int left
+            && state.WindowTop is int top
+            && width >= MinimumSize.Width
+            && height >= MinimumSize.Height
+            && IsVisibleOnAnyScreen(new Rectangle(left, top, width, height)))
+        {
+            StartPosition = FormStartPosition.Manual;
+            Bounds = new Rectangle(left, top, width, height);
+        }
+
+        if (state.WindowMaximized)
+        {
+            WindowState = FormWindowState.Maximized;
+        }
+    }
+
+    private void ApplySplitterDistance(LauncherState state)
+    {
+        if (state.SplitterDistance is not int distance)
+        {
+            return;
+        }
+
+        var minimum = _splitView.Panel1MinSize;
+        var maximum = _splitView.Width
+            - _splitView.Panel2MinSize
+            - _splitView.SplitterWidth;
+        if (maximum <= minimum)
+        {
+            return;
+        }
+
+        try
+        {
+            _splitView.SplitterDistance = Math.Clamp(distance, minimum, maximum);
+        }
+        catch (InvalidOperationException)
+        {
+            // The splitter cannot be positioned yet; keep the default layout.
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            // Ignore an out-of-range saved value.
+        }
+    }
+
+    private static bool IsVisibleOnAnyScreen(Rectangle bounds)
+    {
+        foreach (var screen in Screen.AllScreens)
+        {
+            if (screen.WorkingArea.IntersectsWith(bounds))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     protected override void OnFormClosed(FormClosedEventArgs e)

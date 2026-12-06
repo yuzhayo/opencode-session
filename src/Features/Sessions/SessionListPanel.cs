@@ -30,7 +30,6 @@ internal sealed class SessionListPanel : UserControl
     private readonly Label _statusLabel;
     private readonly DataGridView _sessionTable;
     private readonly ToolStripMenuItem _deleteMenuItem;
-    private readonly LauncherStateStore _stateStore;
 
     private IReadOnlyList<SessionSummary> _allSessions = [];
     private DateTimeOffset? _snapshotUpdatedAt;
@@ -40,10 +39,8 @@ internal sealed class SessionListPanel : UserControl
     private string? _sortColumnName;
     private bool _sortDescending;
 
-    public SessionListPanel(LauncherStateStore stateStore)
+    public SessionListPanel(LauncherState state)
     {
-        _stateStore = stateStore;
-
         BackColor = LauncherTheme.PanelBackground;
 
         _refreshButton = CreateRefreshButton();
@@ -102,7 +99,7 @@ internal sealed class SessionListPanel : UserControl
         _sessionTable.HandleCreated += (_, _) =>
             WindowsDarkScrollBar.Apply(_sessionTable.Handle);
 
-        ApplyPersistedState();
+        ApplyPersistedState(state);
     }
 
     public event EventHandler? RefreshRequested;
@@ -163,13 +160,12 @@ internal sealed class SessionListPanel : UserControl
             ((host.ClientSize.Height - boxHeight) / 2) + 1);
     }
 
-    public void SaveState()
+    public void CaptureState(LauncherState state)
     {
-        var state = new LauncherState
-        {
-            SortColumn = _sortColumnName,
-            SortDescending = _sortDescending
-        };
+        ArgumentNullException.ThrowIfNull(state);
+
+        state.SortColumn = _sortColumnName;
+        state.SortDescending = _sortDescending;
 
         foreach (DataGridViewColumn column in _sessionTable.Columns)
         {
@@ -182,14 +178,10 @@ internal sealed class SessionListPanel : UserControl
                 state.ColumnWidths[column.Name] = column.Width;
             }
         }
-
-        _stateStore.Save(state);
     }
 
-    private void ApplyPersistedState()
+    private void ApplyPersistedState(LauncherState state)
     {
-        var state = _stateStore.Load();
-
         foreach (DataGridViewColumn column in _sessionTable.Columns)
         {
             if (column.AutoSizeMode == DataGridViewAutoSizeColumnMode.Fill)
