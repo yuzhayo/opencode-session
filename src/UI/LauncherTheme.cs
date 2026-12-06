@@ -14,6 +14,19 @@ internal static class LauncherTheme
     public static readonly Color Reasoning = Color.FromArgb(145, 145, 145);
     public static readonly Color System = Color.FromArgb(224, 166, 92);
 
+    // Conversation bubble surfaces, one pair per message kind so tools,
+    // reasoning and system rows read differently from user/assistant chat.
+    public static readonly Color BubbleUserBackground = Color.FromArgb(38, 70, 58);
+    public static readonly Color BubbleUserBorder = Color.FromArgb(62, 102, 86);
+    public static readonly Color BubbleAssistantBackground = Color.FromArgb(33, 33, 33);
+    public static readonly Color BubbleAssistantBorder = Color.FromArgb(52, 52, 52);
+    public static readonly Color BubbleToolBackground = Color.FromArgb(22, 38, 46);
+    public static readonly Color BubbleToolBorder = Color.FromArgb(38, 68, 82);
+    public static readonly Color BubbleReasoningBackground = Color.FromArgb(30, 30, 30);
+    public static readonly Color BubbleReasoningBorder = Color.FromArgb(46, 46, 46);
+    public static readonly Color BubbleSystemBackground = Color.FromArgb(46, 37, 22);
+    public static readonly Color BubbleSystemBorder = Color.FromArgb(80, 63, 36);
+
     public static void ApplyDarkMenu(ContextMenuStrip menu)
     {
         menu.BackColor = RaisedBackground;

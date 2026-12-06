@@ -10,6 +10,7 @@ internal sealed class SessionLauncherWindow : Form
     private readonly ConversationPanel _conversation;
 
     private CancellationTokenSource? _conversationLoad;
+    private SessionSummary? _selectedSession;
     private string? _selectedSessionId;
 
     public SessionLauncherWindow(
@@ -23,6 +24,8 @@ internal sealed class SessionLauncherWindow : Form
         _repository = repository;
         _sessionLauncher = sessionLauncher;
         _deleteService = deleteService;
+
+        WindowsDarkScrollBar.EnableProcessDarkMode();
 
         Text = $"opencode session {GetDisplayVersion()}";
         StartPosition = FormStartPosition.CenterScreen;
@@ -62,6 +65,7 @@ internal sealed class SessionLauncherWindow : Form
         _sessionList.SessionSelectionCleared += HandleSessionSelectionCleared;
         _sessionList.OpenRequested += HandleOpenRequested;
         _sessionList.SessionsDeleteRequested += HandleSessionsDeleteRequested;
+        _conversation.ConversationOpenRequested += HandleConversationOpenRequested;
         Shown += HandleShown;
     }
 
@@ -124,18 +128,35 @@ internal sealed class SessionLauncherWindow : Form
         }
     }
 
-    private async void HandleSessionSelected(
+    private void HandleSessionSelected(
         object? sender,
         SessionSummaryEventArgs e)
     {
-        await LoadConversationAsync(e.Session).ConfigureAwait(true);
+        // Selecting a row never loads a conversation: it only arms the blank
+        // right-pane button. Cancel any load in flight so its result can not
+        // overwrite the blank state (the id guard below would also drop it).
+        _selectedSession = e.Session;
+        _selectedSessionId = e.Session.Id;
+        _conversationLoad?.Cancel();
+        _conversation.ShowEmptyState(e.Session);
     }
 
     private void HandleSessionSelectionCleared(object? sender, EventArgs e)
     {
+        _selectedSession = null;
         _selectedSessionId = null;
         _conversationLoad?.Cancel();
         _conversation.Clear();
+    }
+
+    private async void HandleConversationOpenRequested(
+        object? sender,
+        EventArgs e)
+    {
+        if (_selectedSession is not null)
+        {
+            await LoadConversationAsync(_selectedSession).ConfigureAwait(true);
+        }
     }
 
     private void HandleOpenRequested(

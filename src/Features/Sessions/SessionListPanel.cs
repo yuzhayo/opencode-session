@@ -26,6 +26,7 @@ internal sealed class SessionListPanel : UserControl
 
     private readonly Button _refreshButton;
     private readonly TextBox _searchBox;
+    private readonly Button _clearButton;
     private readonly Label _statusLabel;
     private readonly DataGridView _sessionTable;
     private readonly ToolStripMenuItem _deleteMenuItem;
@@ -34,6 +35,7 @@ internal sealed class SessionListPanel : UserControl
     private IReadOnlyList<SessionSummary> _allSessions = [];
     private DateTimeOffset? _snapshotUpdatedAt;
     private bool _isPopulating;
+    private bool _isBusy;
     private int _anchorRowIndex = -1;
     private string? _sortColumnName;
     private bool _sortDescending;
@@ -46,6 +48,7 @@ internal sealed class SessionListPanel : UserControl
 
         _refreshButton = CreateRefreshButton();
         _searchBox = CreateSearchBox();
+        _clearButton = CreateClearButton();
         _statusLabel = CreateStatusLabel();
         _sessionTable = CreateSessionTable();
 
@@ -62,18 +65,22 @@ internal sealed class SessionListPanel : UserControl
 
         var searchHost = new Panel
         {
+            Name = "SearchHost",
             Dock = DockStyle.Left,
-            Width = 260,
-            Padding = new Padding(8, 1, 0, 0),
-            BackColor = LauncherTheme.PanelBackground
+            Width = 280,
+            Padding = new Padding(0),
+            BorderStyle = BorderStyle.FixedSingle,
+            BackColor = LauncherTheme.RaisedBackground
         };
         searchHost.Controls.Add(_searchBox);
+        searchHost.Controls.Add(_clearButton);
+        searchHost.Layout += (_, _) => LayoutSearchHost(searchHost);
 
         var toolbar = new Panel
         {
             Dock = DockStyle.Top,
-            Height = 48,
-            Padding = new Padding(10, 8, 10, 7),
+            Height = 52,
+            Padding = new Padding(10, 8, 10, 8),
             BackColor = LauncherTheme.PanelBackground
         };
 
@@ -85,12 +92,15 @@ internal sealed class SessionListPanel : UserControl
         Controls.Add(toolbar);
 
         _refreshButton.Click += (_, _) => RefreshRequested?.Invoke(this, EventArgs.Empty);
-        _searchBox.TextChanged += (_, _) => ApplyFilter();
+        _searchBox.TextChanged += HandleSearchTextChanged;
+        _clearButton.Click += (_, _) => _searchBox.Clear();
         _sessionTable.SelectionChanged += HandleSelectionChanged;
         _sessionTable.CellContentClick += HandleCellContentClick;
         _sessionTable.CellMouseDown += HandleCellMouseDown;
         _sessionTable.ColumnHeaderMouseClick += HandleColumnHeaderMouseClick;
         _sessionTable.KeyDown += HandleTableKeyDown;
+        _sessionTable.HandleCreated += (_, _) =>
+            WindowsDarkScrollBar.Apply(_sessionTable.Handle);
 
         ApplyPersistedState();
     }
@@ -122,11 +132,35 @@ internal sealed class SessionListPanel : UserControl
 
     public void SetBusy(bool isBusy)
     {
+        _isBusy = isBusy;
         _refreshButton.Enabled = !isBusy;
         _searchBox.Enabled = !isBusy;
+        _clearButton.Enabled = !isBusy && _searchBox.TextLength > 0;
         _sessionTable.Enabled = !isBusy;
         _refreshButton.Text = isBusy ? "Refreshing…" : "Refresh copy";
         Cursor = isBusy ? Cursors.WaitCursor : Cursors.Default;
+    }
+
+    private void HandleSearchTextChanged(object? sender, EventArgs e)
+    {
+        _clearButton.Enabled = !_isBusy && _searchBox.TextLength > 0;
+        ApplyFilter();
+    }
+
+    private void LayoutSearchHost(Panel host)
+    {
+        // The host draws the visible box (fixed border) at the same height as
+        // the Refresh button; the borderless text box is centred inside it.
+        const int leftInset = 8;
+        var boxHeight = _searchBox.PreferredHeight;
+
+        _searchBox.Left = leftInset;
+        _searchBox.Width = Math.Max(
+            40,
+            host.ClientSize.Width - leftInset - _clearButton.Width - 1);
+        _searchBox.Top = Math.Max(
+            0,
+            ((host.ClientSize.Height - boxHeight) / 2) + 1);
     }
 
     public void SaveState()
@@ -461,14 +495,36 @@ internal sealed class SessionListPanel : UserControl
         return new TextBox
         {
             Name = "SessionSearchBox",
-            Dock = DockStyle.Fill,
+            Anchor = AnchorStyles.Left | AnchorStyles.Right,
             PlaceholderText = "Search title, ID, or path…",
             BackColor = LauncherTheme.RaisedBackground,
             ForeColor = LauncherTheme.PrimaryText,
-            BorderStyle = BorderStyle.FixedSingle,
+            BorderStyle = BorderStyle.None,
             Font = new Font("Segoe UI", 9F),
             TabIndex = 1
         };
+    }
+
+    private static Button CreateClearButton()
+    {
+        var button = new Button
+        {
+            Name = "ClearSearchButton",
+            Text = "✕",
+            Dock = DockStyle.Right,
+            Width = 28,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = LauncherTheme.RaisedBackground,
+            ForeColor = LauncherTheme.SecondaryText,
+            Font = new Font("Segoe UI", 9F, FontStyle.Bold),
+            Cursor = Cursors.Hand,
+            TabStop = false,
+            Enabled = false,
+            UseVisualStyleBackColor = false
+        };
+        button.FlatAppearance.BorderSize = 0;
+        button.FlatAppearance.MouseOverBackColor = LauncherTheme.Selection;
+        return button;
     }
 
     private static Label CreateStatusLabel()
@@ -478,7 +534,8 @@ internal sealed class SessionListPanel : UserControl
             Dock = DockStyle.Fill,
             Padding = new Padding(14, 2, 0, 0),
             TextAlign = ContentAlignment.MiddleLeft,
-            AutoEllipsis = true,
+            AutoSize = false,
+            AutoEllipsis = false,
             ForeColor = LauncherTheme.SecondaryText,
             Font = new Font("Segoe UI", 9F),
             Text = "No snapshot loaded"

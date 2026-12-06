@@ -1,13 +1,21 @@
 namespace opencodesessionlauncher;
 
+/// <summary>
+/// Right-pane owner. Shows exactly one of: blank CTA, loading message, error or
+/// informational message, or the bubble transcript. It decides <em>how</em> a
+/// conversation renders; the window decides <em>when</em> one loads.
+/// </summary>
 internal sealed class ConversationPanel : UserControl
 {
+    private const string LoadingMessage = "Loading conversation …";
+
     private readonly Label _sessionHeader;
     private readonly CheckBox _hideToolsToggle;
     private readonly CheckBox _hideReasoningToggle;
     private readonly CheckBox _hideSystemToggle;
-    private readonly RichTextBox _conversationView;
-    private readonly Font _boldConversationFont;
+    private readonly ConversationTranscriptView _transcript;
+    private readonly ConversationEmptyState _emptyState;
+    private readonly Label _statusLabel;
     private readonly ToolTip _titleToolTip;
 
     private SessionSummary? _currentSession;
@@ -28,34 +36,31 @@ internal sealed class ConversationPanel : UserControl
             "HideSystemToggle",
             "Hide system");
 
-        _conversationView = new RichTextBox
+        _transcript = new ConversationTranscriptView
         {
-            Name = "ConversationView",
-            Dock = DockStyle.Fill,
-            ReadOnly = true,
-            BorderStyle = BorderStyle.None,
-            BackColor = LauncherTheme.WindowBackground,
-            ForeColor = LauncherTheme.PrimaryText,
-            Font = new Font("Consolas", 10F),
-            DetectUrls = false,
-            HideSelection = false,
-            WordWrap = true,
-            ScrollBars = RichTextBoxScrollBars.Vertical,
-            TabStop = true
+            Name = "ConversationTranscript",
+            Dock = DockStyle.Fill
         };
-        _boldConversationFont = new Font(
-            _conversationView.Font,
-            FontStyle.Bold);
+        _emptyState = new ConversationEmptyState
+        {
+            Name = "ConversationEmptyState",
+            Dock = DockStyle.Fill
+        };
+        _statusLabel = CreateStatusLabel();
         _titleToolTip = new ToolTip();
 
         var toolbar = CreateToolbar();
 
-        Controls.Add(_conversationView);
+        Controls.Add(_transcript);
+        Controls.Add(_emptyState);
+        Controls.Add(_statusLabel);
         Controls.Add(toolbar);
 
         _hideToolsToggle.CheckedChanged += HandleFilterChanged;
         _hideReasoningToggle.CheckedChanged += HandleFilterChanged;
         _hideSystemToggle.CheckedChanged += HandleFilterChanged;
+        _emptyState.OpenRequested += (_, _) =>
+            ConversationOpenRequested?.Invoke(this, EventArgs.Empty);
 
         UpdateToggleStyle(_hideToolsToggle);
         UpdateToggleStyle(_hideReasoningToggle);
@@ -64,13 +69,30 @@ internal sealed class ConversationPanel : UserControl
         Clear();
     }
 
+    /// <summary>Raised when the blank-state button asks to open the selection.</summary>
+    public event EventHandler? ConversationOpenRequested;
+
     public void Clear()
     {
         _currentSession = null;
         _currentEntries = [];
-        _sessionHeader.Text = string.Empty;
-        _titleToolTip.SetToolTip(_sessionHeader, null);
-        _conversationView.Clear();
+        ShowEmptyState(null);
+    }
+
+    public void ShowEmptyState(SessionSummary? session)
+    {
+        if (session is null)
+        {
+            _sessionHeader.Text = string.Empty;
+            _titleToolTip.SetToolTip(_sessionHeader, null);
+        }
+        else
+        {
+            SetSessionHeader(session);
+        }
+
+        _emptyState.SetOpenEnabled(session is not null);
+        ShowState(_emptyState);
     }
 
     public void ShowLoading(SessionSummary session)
@@ -78,7 +100,7 @@ internal sealed class ConversationPanel : UserControl
         _currentSession = session;
         _currentEntries = [];
         SetSessionHeader(session);
-        RenderMessage("Loading conversation from the workspace copy…");
+        ShowStatusMessage(LoadingMessage, LauncherTheme.SecondaryText);
     }
 
     public void ShowConversation(
@@ -88,7 +110,7 @@ internal sealed class ConversationPanel : UserControl
         _currentSession = session;
         _currentEntries = entries;
         SetSessionHeader(session);
-        RenderConversation();
+        RenderTranscript();
     }
 
     public void ShowError(string message)
@@ -97,7 +119,7 @@ internal sealed class ConversationPanel : UserControl
         _currentEntries = [];
         _sessionHeader.Text = "Conversation";
         _titleToolTip.SetToolTip(_sessionHeader, null);
-        RenderMessage(message, Color.IndianRed);
+        ShowStatusMessage(message, Color.IndianRed);
     }
 
     public void ShowMessage(
@@ -108,9 +130,7 @@ internal sealed class ConversationPanel : UserControl
         _currentEntries = [];
         _sessionHeader.Text = "Conversation";
         _titleToolTip.SetToolTip(_sessionHeader, null);
-        RenderMessage(
-            message,
-            color ?? LauncherTheme.SecondaryText);
+        ShowStatusMessage(message, color ?? LauncherTheme.SecondaryText);
     }
 
     protected override void Dispose(bool disposing)
@@ -118,10 +138,83 @@ internal sealed class ConversationPanel : UserControl
         if (disposing)
         {
             _titleToolTip.Dispose();
-            _boldConversationFont.Dispose();
         }
 
         base.Dispose(disposing);
+    }
+
+    private void RenderTranscript()
+    {
+        var visibleEntries = _currentEntries
+            .Where(IsVisible)
+            .ToArray();
+
+        if (visibleEntries.Length == 0)
+        {
+            // Keep the filter toggles live here: a session whose only messages
+            // are tools/reasoning/system can be revealed by unchecking a toggle.
+            var message = _currentEntries.Count == 0
+                ? "This session has no conversation messages in the current snapshot."
+                : "No conversation messages match the current visibility filters.";
+
+            _statusLabel.ForeColor = LauncherTheme.SecondaryText;
+            _statusLabel.Text = message;
+            _transcript.Visible = false;
+            _emptyState.Visible = false;
+            _statusLabel.Visible = true;
+            _statusLabel.BringToFront();
+            return;
+        }
+
+        _transcript.SetEntries(visibleEntries);
+        ShowState(_transcript);
+        _transcript.OpenAtBottom();
+    }
+
+    private void ShowState(Control activeState)
+    {
+        _transcript.Visible = ReferenceEquals(activeState, _transcript);
+        _emptyState.Visible = ReferenceEquals(activeState, _emptyState);
+        _statusLabel.Visible = ReferenceEquals(activeState, _statusLabel);
+        activeState.BringToFront();
+    }
+
+    private void ShowStatusMessage(string message, Color color)
+    {
+        _statusLabel.ForeColor = color;
+        _statusLabel.Text = message;
+        ShowState(_statusLabel);
+    }
+
+    private bool IsVisible(ConversationEntry entry)
+    {
+        return entry.Kind switch
+        {
+            ConversationEntryKind.Tool => !_hideToolsToggle.Checked,
+            ConversationEntryKind.Reasoning => !_hideReasoningToggle.Checked,
+            ConversationEntryKind.System => !_hideSystemToggle.Checked,
+            _ => true
+        };
+    }
+
+    private void HandleFilterChanged(object? sender, EventArgs e)
+    {
+        if (sender is CheckBox toggle)
+        {
+            UpdateToggleStyle(toggle);
+        }
+
+        if (_currentEntries.Count > 0)
+        {
+            RenderTranscript();
+        }
+    }
+
+    private void SetSessionHeader(SessionSummary session)
+    {
+        var title = $"{session.Title}  ·  {session.Id}";
+        _sessionHeader.Text = title;
+        _titleToolTip.SetToolTip(_sessionHeader, title);
     }
 
     private TableLayoutPanel CreateToolbar()
@@ -148,101 +241,6 @@ internal sealed class ConversationPanel : UserControl
         return toolbar;
     }
 
-    private void HandleFilterChanged(object? sender, EventArgs e)
-    {
-        if (sender is CheckBox toggle)
-        {
-            UpdateToggleStyle(toggle);
-        }
-
-        if (_currentSession is not null)
-        {
-            RenderConversation();
-        }
-    }
-
-    private void RenderConversation()
-    {
-        _conversationView.Clear();
-
-        var visibleEntries = _currentEntries
-            .Where(IsVisible)
-            .ToArray();
-
-        if (visibleEntries.Length == 0)
-        {
-            var message = _currentEntries.Count == 0
-                ? "This session has no conversation messages in the current snapshot."
-                : "No conversation messages match the current visibility filters.";
-
-            AppendText(
-                message,
-                LauncherTheme.SecondaryText,
-                FontStyle.Regular);
-            return;
-        }
-
-        foreach (var entry in visibleEntries)
-        {
-            var (label, color) = DescribeKind(entry.Kind);
-            AppendText(
-                $"{entry.CreatedAt:yyyy-MM-dd HH:mm:ss}  {label}\n",
-                color,
-                FontStyle.Bold);
-            AppendText(
-                entry.Text + "\n\n",
-                EntryTextColor(entry.Kind),
-                FontStyle.Regular);
-        }
-
-        _conversationView.SelectionStart = 0;
-        _conversationView.SelectionLength = 0;
-        _conversationView.ScrollToCaret();
-    }
-
-    private bool IsVisible(ConversationEntry entry)
-    {
-        return entry.Kind switch
-        {
-            ConversationEntryKind.Tool => !_hideToolsToggle.Checked,
-            ConversationEntryKind.Reasoning => !_hideReasoningToggle.Checked,
-            ConversationEntryKind.System => !_hideSystemToggle.Checked,
-            _ => true
-        };
-    }
-
-    private void SetSessionHeader(SessionSummary session)
-    {
-        var title = $"{session.Title}  ·  {session.Id}";
-        _sessionHeader.Text = title;
-        _titleToolTip.SetToolTip(_sessionHeader, title);
-    }
-
-    private void RenderMessage(
-        string message,
-        Color? color = null)
-    {
-        _conversationView.Clear();
-        AppendText(
-            message,
-            color ?? LauncherTheme.SecondaryText,
-            FontStyle.Regular);
-    }
-
-    private void AppendText(
-        string text,
-        Color color,
-        FontStyle style)
-    {
-        _conversationView.SelectionStart = _conversationView.TextLength;
-        _conversationView.SelectionLength = 0;
-        _conversationView.SelectionColor = color;
-        _conversationView.SelectionFont = style.HasFlag(FontStyle.Bold)
-            ? _boldConversationFont
-            : _conversationView.Font;
-        _conversationView.AppendText(text);
-    }
-
     private static Label CreateSessionHeader()
     {
         return new Label
@@ -256,6 +254,21 @@ internal sealed class ConversationPanel : UserControl
             ForeColor = LauncherTheme.PrimaryText,
             Font = new Font("Segoe UI", 10F, FontStyle.Bold),
             Text = "Conversation"
+        };
+    }
+
+    private static Label CreateStatusLabel()
+    {
+        return new Label
+        {
+            Name = "ConversationStatusLabel",
+            Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleCenter,
+            AutoSize = false,
+            ForeColor = LauncherTheme.SecondaryText,
+            BackColor = LauncherTheme.WindowBackground,
+            Font = new Font("Segoe UI", 10F),
+            Padding = new Padding(24)
         };
     }
 
@@ -294,28 +307,5 @@ internal sealed class ConversationPanel : UserControl
         toggle.ForeColor = toggle.Checked
             ? Color.Black
             : LauncherTheme.PrimaryText;
-    }
-
-    private static (string Label, Color Color) DescribeKind(
-        ConversationEntryKind kind)
-    {
-        return kind switch
-        {
-            ConversationEntryKind.User => ("USER", LauncherTheme.Accent),
-            ConversationEntryKind.Assistant => ("ASSISTANT", Color.White),
-            ConversationEntryKind.Reasoning => ("REASONING", LauncherTheme.Reasoning),
-            ConversationEntryKind.Tool => ("TOOL", LauncherTheme.Tool),
-            _ => ("SYSTEM", LauncherTheme.System)
-        };
-    }
-
-    private static Color EntryTextColor(ConversationEntryKind kind)
-    {
-        return kind switch
-        {
-            ConversationEntryKind.Reasoning => LauncherTheme.Reasoning,
-            ConversationEntryKind.System => LauncherTheme.SecondaryText,
-            _ => LauncherTheme.PrimaryText
-        };
     }
 }
