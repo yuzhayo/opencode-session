@@ -29,14 +29,19 @@ internal sealed class SessionListPanel : UserControl
     private readonly Label _statusLabel;
     private readonly DataGridView _sessionTable;
     private readonly ToolStripMenuItem _deleteMenuItem;
+    private readonly LauncherStateStore _stateStore;
 
     private IReadOnlyList<SessionSummary> _allSessions = [];
     private DateTimeOffset? _snapshotUpdatedAt;
     private bool _isPopulating;
     private int _anchorRowIndex = -1;
+    private string? _sortColumnName;
+    private bool _sortDescending;
 
-    public SessionListPanel()
+    public SessionListPanel(LauncherStateStore stateStore)
     {
+        _stateStore = stateStore;
+
         BackColor = LauncherTheme.PanelBackground;
 
         _refreshButton = CreateRefreshButton();
@@ -84,7 +89,10 @@ internal sealed class SessionListPanel : UserControl
         _sessionTable.SelectionChanged += HandleSelectionChanged;
         _sessionTable.CellContentClick += HandleCellContentClick;
         _sessionTable.CellMouseDown += HandleCellMouseDown;
+        _sessionTable.ColumnHeaderMouseClick += HandleColumnHeaderMouseClick;
         _sessionTable.KeyDown += HandleTableKeyDown;
+
+        ApplyPersistedState();
     }
 
     public event EventHandler? RefreshRequested;
@@ -119,6 +127,158 @@ internal sealed class SessionListPanel : UserControl
         _sessionTable.Enabled = !isBusy;
         _refreshButton.Text = isBusy ? "Refreshing…" : "Refresh copy";
         Cursor = isBusy ? Cursors.WaitCursor : Cursors.Default;
+    }
+
+    public void SaveState()
+    {
+        var state = new LauncherState
+        {
+            SortColumn = _sortColumnName,
+            SortDescending = _sortDescending
+        };
+
+        foreach (DataGridViewColumn column in _sessionTable.Columns)
+        {
+            if (column.AutoSizeMode == DataGridViewAutoSizeColumnMode.Fill)
+            {
+                state.FillWeights[column.Name] = column.FillWeight;
+            }
+            else
+            {
+                state.ColumnWidths[column.Name] = column.Width;
+            }
+        }
+
+        _stateStore.Save(state);
+    }
+
+    private void ApplyPersistedState()
+    {
+        var state = _stateStore.Load();
+
+        foreach (DataGridViewColumn column in _sessionTable.Columns)
+        {
+            if (column.AutoSizeMode == DataGridViewAutoSizeColumnMode.Fill)
+            {
+                if (state.FillWeights.TryGetValue(column.Name, out var weight))
+                {
+                    column.FillWeight = Math.Clamp(weight, 1f, 10_000f);
+                }
+            }
+            else if (state.ColumnWidths.TryGetValue(column.Name, out var width))
+            {
+                column.Width = Math.Clamp(width, column.MinimumWidth, 10_000);
+            }
+        }
+
+        _sortColumnName = FindSortableColumn(state.SortColumn)?.Name;
+        _sortDescending = _sortColumnName is not null && state.SortDescending;
+        UpdateSortGlyphs();
+    }
+
+    private DataGridViewColumn? FindSortableColumn(string? columnName)
+    {
+        if (string.IsNullOrEmpty(columnName))
+        {
+            return null;
+        }
+
+        foreach (DataGridViewColumn column in _sessionTable.Columns)
+        {
+            if (column.SortMode != DataGridViewColumnSortMode.NotSortable
+                && string.Equals(column.Name, columnName, StringComparison.Ordinal))
+            {
+                return column;
+            }
+        }
+
+        return null;
+    }
+
+    private void UpdateSortGlyphs()
+    {
+        foreach (DataGridViewColumn column in _sessionTable.Columns)
+        {
+            if (column.SortMode == DataGridViewColumnSortMode.NotSortable)
+            {
+                continue;
+            }
+
+            column.HeaderCell.SortGlyphDirection =
+                string.Equals(column.Name, _sortColumnName, StringComparison.Ordinal)
+                    ? (_sortDescending ? SortOrder.Descending : SortOrder.Ascending)
+                    : SortOrder.None;
+        }
+    }
+
+    private void HandleColumnHeaderMouseClick(
+        object? sender,
+        DataGridViewCellMouseEventArgs e)
+    {
+        if (e.ColumnIndex < 0)
+        {
+            return;
+        }
+
+        var column = _sessionTable.Columns[e.ColumnIndex];
+        if (column.SortMode == DataGridViewColumnSortMode.NotSortable)
+        {
+            return;
+        }
+
+        if (string.Equals(column.Name, _sortColumnName, StringComparison.Ordinal))
+        {
+            _sortDescending = !_sortDescending;
+        }
+        else
+        {
+            _sortColumnName = column.Name;
+            _sortDescending = false;
+        }
+
+        UpdateSortGlyphs();
+        ApplyFilter();
+    }
+
+    private IReadOnlyList<SessionSummary> SortSessions(
+        IReadOnlyList<SessionSummary> sessions)
+    {
+        var key = _sortColumnName switch
+        {
+            "session-title" => (Func<SessionSummary, string>)(session => session.Title),
+            "session-id" => session => session.Id,
+            "session-path" => session => session.Directory,
+            _ => null
+        };
+
+        if (key is null)
+        {
+            return sessions;
+        }
+
+        var ordered = sessions.ToArray();
+        Array.Sort(ordered, (left, right) => CompareSessions(left, right, key));
+        return ordered;
+    }
+
+    private int CompareSessions(
+        SessionSummary left,
+        SessionSummary right,
+        Func<SessionSummary, string> key)
+    {
+        var result = string.Compare(
+            key(left),
+            key(right),
+            StringComparison.OrdinalIgnoreCase);
+        if (_sortDescending)
+        {
+            result = -result;
+        }
+
+        // A stable ID tiebreak keeps equal titles from swapping between rebuilds.
+        return result != 0
+            ? result
+            : string.CompareOrdinal(left.Id, right.Id);
     }
 
     public void RemoveSessions(
@@ -170,6 +330,9 @@ internal sealed class SessionListPanel : UserControl
         IReadOnlyList<SessionSummary> sessions,
         string? sessionToReselect)
     {
+        // Sorting and rebuilding change what a stored row index means.
+        _anchorRowIndex = -1;
+
         _isPopulating = true;
         _sessionTable.SuspendLayout();
 
@@ -179,7 +342,7 @@ internal sealed class SessionListPanel : UserControl
             _sessionTable.Rows.Clear();
             _sessionTable.ClearSelection();
 
-            foreach (var session in sessions)
+            foreach (var session in SortSessions(sessions))
             {
                 var rowIndex = _sessionTable.Rows.Add(
                     session.Title,
@@ -377,6 +540,7 @@ internal sealed class SessionListPanel : UserControl
             Name = "session-title",
             HeaderText = "Session title",
             AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill,
+            SortMode = DataGridViewColumnSortMode.Programmatic,
             FillWeight = 34,
             MinimumWidth = 165,
             DefaultCellStyle = new DataGridViewCellStyle
@@ -388,6 +552,7 @@ internal sealed class SessionListPanel : UserControl
         {
             Name = "session-id",
             HeaderText = "Session ID",
+            SortMode = DataGridViewColumnSortMode.Programmatic,
             Width = 220,
             MinimumWidth = 160
         });
@@ -396,6 +561,7 @@ internal sealed class SessionListPanel : UserControl
             Name = "session-path",
             HeaderText = "Session path",
             AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill,
+            SortMode = DataGridViewColumnSortMode.Programmatic,
             FillWeight = 42,
             MinimumWidth = 190
         });
@@ -403,6 +569,7 @@ internal sealed class SessionListPanel : UserControl
         {
             Name = OpenColumnName,
             HeaderText = string.Empty,
+            SortMode = DataGridViewColumnSortMode.NotSortable,
             Width = 72,
             MinimumWidth = 72,
             FlatStyle = FlatStyle.Flat,

@@ -32,6 +32,10 @@ internal sealed class LauncherPaths
         DataDirectory,
         "last-refresh-error.txt");
 
+    public string LauncherStatePath => Path.Combine(
+        DataDirectory,
+        "launcher-state.json");
+
     private static string FindWorkspaceRoot()
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);

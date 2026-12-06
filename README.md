@@ -12,6 +12,9 @@ A standalone Windows desktop browser for OpenCode session data, with permanent c
 - Opens a session in a new terminal at its project path.
 - Selects rows like Explorer: left-click selects one, Ctrl+left-click toggles rows, Shift+left-click selects a range, Ctrl+A selects all.
 - Deletes sessions permanently from the right-click menu or with the Del key.
+- Remembers your column widths and sort order in `data\launcher-state.json`, saved once when the window closes; the sort is re-applied after every refresh, delete, or search.
+
+Column sizes are stored as proportions for the title and path columns and as pixel widths for the ID and Open columns, so they survive a window resize. Pixel widths are not re-scaled when the display scaling (DPI) changes.
 
 ## Permanent delete
 

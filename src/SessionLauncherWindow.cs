@@ -16,7 +16,8 @@ internal sealed class SessionLauncherWindow : Form
         SessionSnapshotService snapshotService,
         SessionSnapshotRepository repository,
         OpenCodeSessionLauncher sessionLauncher,
-        SessionDeleteService deleteService)
+        SessionDeleteService deleteService,
+        LauncherStateStore stateStore)
     {
         _snapshotService = snapshotService;
         _repository = repository;
@@ -31,7 +32,7 @@ internal sealed class SessionLauncherWindow : Form
         Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath)
             ?? SystemIcons.Application;
 
-        _sessionList = new SessionListPanel
+        _sessionList = new SessionListPanel(stateStore)
         {
             Dock = DockStyle.Fill
         };
@@ -68,6 +69,12 @@ internal sealed class SessionLauncherWindow : Form
     {
         base.OnHandleCreated(e);
         WindowsDarkTitleBar.Apply(Handle);
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        _sessionList.SaveState();
+        base.OnFormClosing(e);
     }
 
     protected override void OnFormClosed(FormClosedEventArgs e)

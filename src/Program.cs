@@ -23,12 +23,14 @@ internal static class Program
         var repository = new SessionSnapshotRepository(paths);
         var sessionLauncher = new OpenCodeSessionLauncher();
         var deleteService = new SessionDeleteService(paths);
+        var stateStore = new LauncherStateStore(paths);
 
         Application.Run(new SessionLauncherWindow(
             snapshotService,
             repository,
             sessionLauncher,
-            deleteService));
+            deleteService,
+            stateStore));
 
         return 0;
     }

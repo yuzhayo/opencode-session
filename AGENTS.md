@@ -32,3 +32,26 @@ dist/              # Generated standalone executable
 - Keep generated files out of source control.
 - Build the release executable after application changes.
 - Report any validation that could not be run.
+
+## Version, commit, and push (every completed change)
+
+Every completed change to this repository must end with all four steps below,
+before it is reported as done. Do not leave a finished change uncommitted.
+
+1. **Bump the version** in `version.props` — the single source of version truth.
+   Increment the second digit of `AppVersion` for each completed change
+   (`1.1` → `1.2` → `1.3`).
+2. **Rebuild** with `build.ps1` so `dist\opencode-session.exe` carries the new
+   version.
+3. **Commit** the change with a concise, descriptive message.
+4. **Push** the commit to `origin` (`main`).
+
+Rules:
+
+- Never commit a change that has not passed its build and verification; fix it
+  first.
+- Never commit `data\`, `dist\`, `bin\`, or `obj\`; they stay gitignored.
+- Do not skip the bump, commit, or push because a change is small.
+- If any step fails, complete all four before reporting; otherwise stop and
+  report the exact blocked step instead of claiming the change is done.
+- Report the bumped version, the commit, and the push result.
