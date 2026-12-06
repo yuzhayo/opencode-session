@@ -51,6 +51,8 @@ The single-file application is created at:
 dist\opencode-session.exe
 ```
 
+The version is defined once in `version.props` and stamped into the executable's assembly, file, and product metadata.
+
 ## Run
 
 ```powershell
