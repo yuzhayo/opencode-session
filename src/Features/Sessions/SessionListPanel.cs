@@ -598,7 +598,7 @@ internal sealed class SessionListPanel : UserControl
             HeaderText = "Session title",
             AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill,
             SortMode = DataGridViewColumnSortMode.Programmatic,
-            FillWeight = 34,
+            FillWeight = 59,
             MinimumWidth = 165,
             DefaultCellStyle = new DataGridViewCellStyle
             {
@@ -619,7 +619,7 @@ internal sealed class SessionListPanel : UserControl
             HeaderText = "Session path",
             AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill,
             SortMode = DataGridViewColumnSortMode.Programmatic,
-            FillWeight = 42,
+            FillWeight = 41,
             MinimumWidth = 190
         });
         table.Columns.Add(new DataGridViewButtonColumn
