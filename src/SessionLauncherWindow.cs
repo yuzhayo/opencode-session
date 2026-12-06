@@ -24,7 +24,7 @@ internal sealed class SessionLauncherWindow : Form
         _sessionLauncher = sessionLauncher;
         _deleteService = deleteService;
 
-        Text = "opencode session launcher";
+        Text = $"opencode session {GetDisplayVersion()}";
         StartPosition = FormStartPosition.CenterScreen;
         ClientSize = new Size(1500, 850);
         MinimumSize = new Size(1000, 600);
@@ -314,6 +314,15 @@ internal sealed class SessionLauncherWindow : Form
                 _conversation.ShowError(error.Message);
             }
         }
+    }
+
+    private static string GetDisplayVersion()
+    {
+        // ProductVersion carries the informational version ("1.3+<commit>");
+        // show only the semantic part in the title bar.
+        var version = Application.ProductVersion;
+        var metadataIndex = version.IndexOf('+');
+        return metadataIndex >= 0 ? version[..metadataIndex] : version;
     }
 
     private static string FormatBytes(long bytes)
