@@ -42,7 +42,10 @@ before it is reported as done. Do not leave a finished change uncommitted.
    Increment the second digit of `AppVersion` for each completed change
    (`1.1` → `1.2` → `1.3`).
 2. **Rebuild** with `build.ps1` so `dist\opencode-session.exe` carries the new
-   version.
+   version. If an `opencode-session` process is running it locks the published
+   executable, so terminate it first: close it gracefully, and force-kill it
+   only if it does not exit within a short wait. Never start a rebuild while the
+   running instance is still holding `dist\opencode-session.exe`.
 3. **Commit** the change with a concise, descriptive message.
 4. **Push** the commit to `origin` (`main`).
 
