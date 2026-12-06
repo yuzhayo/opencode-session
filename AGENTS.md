@@ -39,8 +39,10 @@ Every completed change to this repository must end with all four steps below,
 before it is reported as done. Do not leave a finished change uncommitted.
 
 1. **Bump the version** in `version.props` — the single source of version truth.
-   Increment the second digit of `AppVersion` for each completed change
-   (`1.1` → `1.2` → `1.3`).
+   Advance the `AppVersion` counter `X.Y.Z` by one step: increment `Z`; at `9`
+   carry into `Y`, and from `Y.9` carry into `X` (`1.0.9` → `1.1.0`, `1.9.9` →
+   `2.0.0`). `Y` and `Z` stay single digits; `X` has no upper bound. See the
+   global completed-change rule for the full scheme.
 2. **Rebuild** with `build.ps1` so `dist\opencode-session.exe` carries the new
    version. If an `opencode-session` process is running it locks the published
    executable, so terminate it first: close it gracefully, and force-kill it
