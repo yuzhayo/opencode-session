@@ -319,24 +319,61 @@ internal sealed class SessionListPanel : UserControl
             .Where(session => !removed.Contains(session.Id))
             .ToArray();
 
-        var rowsToRemove = _sessionTable.Rows
-            .Cast<DataGridViewRow>()
-            .Where(row => row.Tag is SessionSummary session
-                && removed.Contains(session.Id))
-            .ToArray();
-
-        foreach (var row in rowsToRemove)
+        // Remove only the deleted rows and leave the rest in place: rebuilding
+        // the whole table would reset the grid's scroll position to the top.
+        _isPopulating = true;
+        try
         {
-            _sessionTable.Rows.Remove(row);
+            _sessionTable.CurrentCell = null;
+            _sessionTable.ClearSelection();
+
+            var rowsToRemove = _sessionTable.Rows
+                .Cast<DataGridViewRow>()
+                .Where(row => row.Tag is SessionSummary session
+                    && removed.Contains(session.Id))
+                .ToArray();
+
+            foreach (var row in rowsToRemove)
+            {
+                _sessionTable.Rows.Remove(row);
+            }
+
+            _anchorRowIndex = -1;
+
+            if (sessionToKeep is not null && !removed.Contains(sessionToKeep))
+            {
+                var rowToSelect = _sessionTable.Rows
+                    .Cast<DataGridViewRow>()
+                    .FirstOrDefault(row => row.Tag is SessionSummary session
+                        && string.Equals(
+                            session.Id,
+                            sessionToKeep,
+                            StringComparison.Ordinal));
+
+                if (rowToSelect is not null)
+                {
+                    rowToSelect.Selected = true;
+                    _sessionTable.CurrentCell = rowToSelect.Cells[0];
+                }
+            }
+        }
+        finally
+        {
+            _isPopulating = false;
         }
 
-        _sessionTable.CurrentCell = null;
-        _sessionTable.ClearSelection();
+        UpdateStatus(_sessionTable.Rows.Count);
 
-        ApplyFilter(
-            sessionToKeep is not null && !removed.Contains(sessionToKeep)
-                ? sessionToKeep
-                : null);
+        if (_sessionTable.CurrentRow?.Tag is SessionSummary selectedSession)
+        {
+            SessionSelected?.Invoke(
+                this,
+                new SessionSummaryEventArgs(selectedSession));
+        }
+        else
+        {
+            SessionSelectionCleared?.Invoke(this, EventArgs.Empty);
+        }
     }
 
     public void UpdateSessionTitle(string sessionId, string title)
