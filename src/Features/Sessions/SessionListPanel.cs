@@ -275,39 +275,40 @@ internal sealed class SessionListPanel : UserControl
     private IReadOnlyList<SessionSummary> SortSessions(
         IReadOnlyList<SessionSummary> sessions)
     {
-        var key = _sortColumnName switch
+        Comparison<SessionSummary>? compareColumn = _sortColumnName switch
         {
-            "session-title" => (Func<SessionSummary, string>)(session => session.Title),
-            "session-id" => session => session.Id,
-            "session-path" => session => session.Directory,
+            "session-title" => (left, right) =>
+                StringComparer.OrdinalIgnoreCase.Compare(left.Title, right.Title),
+            "session-id" => (left, right) =>
+                StringComparer.OrdinalIgnoreCase.Compare(left.Id, right.Id),
+            "session-path" => (left, right) =>
+                StringComparer.OrdinalIgnoreCase.Compare(left.Directory, right.Directory),
+            "session-date" => (left, right) => Nullable.Compare(left.LastLogAt, right.LastLogAt),
             _ => null
         };
 
-        if (key is null)
+        if (compareColumn is null)
         {
             return sessions;
         }
 
         var ordered = sessions.ToArray();
-        Array.Sort(ordered, (left, right) => CompareSessions(left, right, key));
+        Array.Sort(ordered, (left, right) => CompareSessions(left, right, compareColumn));
         return ordered;
     }
 
     private int CompareSessions(
         SessionSummary left,
         SessionSummary right,
-        Func<SessionSummary, string> key)
+        Comparison<SessionSummary> compareColumn)
     {
-        var result = string.Compare(
-            key(left),
-            key(right),
-            StringComparison.OrdinalIgnoreCase);
+        var result = compareColumn(left, right);
         if (_sortDescending)
         {
             result = -result;
         }
 
-        // A stable ID tiebreak keeps equal titles from swapping between rebuilds.
+        // A stable ID tiebreak keeps equal values from swapping between rebuilds.
         return result != 0
             ? result
             : string.CompareOrdinal(left.Id, right.Id);
@@ -726,7 +727,7 @@ internal sealed class SessionListPanel : UserControl
         {
             Name = "session-date",
             HeaderText = "Date",
-            SortMode = DataGridViewColumnSortMode.NotSortable,
+            SortMode = DataGridViewColumnSortMode.Programmatic,
             Width = 132,
             MinimumWidth = 118
         });
