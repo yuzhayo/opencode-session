@@ -463,6 +463,7 @@ internal sealed class SessionListPanel : UserControl
                     session.Title,
                     session.Id,
                     session.Directory,
+                    session.LastLogAt?.ToString("yyyy-MM-dd HH:mm") ?? "—",
                     "Rename",
                     "Open");
 
@@ -720,6 +721,14 @@ internal sealed class SessionListPanel : UserControl
             SortMode = DataGridViewColumnSortMode.Programmatic,
             FillWeight = 41,
             MinimumWidth = 190
+        });
+        table.Columns.Add(new DataGridViewTextBoxColumn
+        {
+            Name = "session-date",
+            HeaderText = "Date",
+            SortMode = DataGridViewColumnSortMode.NotSortable,
+            Width = 132,
+            MinimumWidth = 118
         });
         table.Columns.Add(new DataGridViewButtonColumn
         {

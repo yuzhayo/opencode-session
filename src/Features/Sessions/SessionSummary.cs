@@ -6,4 +6,5 @@ internal sealed record SessionSummary(
     string Directory,
     DateTimeOffset UpdatedAt,
     bool IsArchived,
-    bool IsChildSession);
+    bool IsChildSession,
+    DateTimeOffset? LastLogAt);

@@ -41,7 +41,12 @@ internal sealed class SessionSnapshotRepository
                 directory,
                 time_updated,
                 time_archived,
-                parent_id
+                parent_id,
+                (
+                    SELECT MAX(time_created)
+                    FROM session_message
+                    WHERE session_id = session_v2.id
+                ) AS last_log_at
             FROM session_v2
             ORDER BY time_updated DESC, id DESC;
             """;
@@ -59,7 +64,8 @@ internal sealed class SessionSnapshotRepository
                 reader.GetString(2),
                 FromUnixMilliseconds(reader.GetInt64(3)),
                 !reader.IsDBNull(4),
-                !reader.IsDBNull(5)));
+                !reader.IsDBNull(5),
+                reader.IsDBNull(6) ? null : FromUnixMilliseconds(reader.GetInt64(6))));
         }
 
         return sessions;

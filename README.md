@@ -4,7 +4,7 @@ A standalone Windows desktop browser for OpenCode session data, with permanent c
 
 ## What it does
 
-- Lists session title, ID, and project path in a table on the left.
+- Lists each session's title, ID, project path, and latest conversation log date and time in a table on the left.
 - Wraps long titles instead of shortening them with an ellipsis.
 - Searches sessions by title, ID, or project path.
 - Shows the selected conversation as chat bubbles in a panel on the right. The panel starts blank with an **OPEN CONVERSATION** button; selecting a row only arms that button, it never auto-loads, including after refresh or while searching. Pressing the button shows a loading state, then the conversation opens scrolled to the newest message (user messages on the right, assistant on the left, and tool, reasoning, and system entries in their own colours).
