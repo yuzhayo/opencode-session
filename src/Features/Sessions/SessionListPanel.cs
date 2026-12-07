@@ -29,6 +29,7 @@ internal sealed class SessionListPanel : UserControl
     private readonly TextBox _searchBox;
     private readonly Button _clearButton;
     private readonly Label _statusLabel;
+    private readonly Label _totalCountLabel;
     private readonly DataGridView _sessionTable;
     private readonly ToolStripMenuItem _deleteMenuItem;
 
@@ -48,6 +49,7 @@ internal sealed class SessionListPanel : UserControl
         _searchBox = CreateSearchBox();
         _clearButton = CreateClearButton();
         _statusLabel = CreateStatusLabel();
+        _totalCountLabel = CreateTotalCountLabel();
         _sessionTable = CreateSessionTable();
 
         _deleteMenuItem = new ToolStripMenuItem
@@ -85,6 +87,7 @@ internal sealed class SessionListPanel : UserControl
         toolbar.Controls.Add(_statusLabel);
         toolbar.Controls.Add(searchHost);
         toolbar.Controls.Add(_refreshButton);
+        toolbar.Controls.Add(_totalCountLabel);
 
         Controls.Add(_sessionTable);
         Controls.Add(toolbar);
@@ -532,6 +535,8 @@ internal sealed class SessionListPanel : UserControl
 
     private void UpdateStatus(int visibleSessionCount)
     {
+        _totalCountLabel.Text = _allSessions.Count.ToString("N0");
+
         var updatedText = _snapshotUpdatedAt is null
             ? "snapshot time unavailable"
             : $"snapshot {_snapshotUpdatedAt:yyyy-MM-dd HH:mm:ss}";
@@ -618,6 +623,21 @@ internal sealed class SessionListPanel : UserControl
             ForeColor = LauncherTheme.SecondaryText,
             Font = new Font("Segoe UI", 9F),
             Text = "No snapshot loaded"
+        };
+    }
+
+    private static Label CreateTotalCountLabel()
+    {
+        return new Label
+        {
+            Name = "TotalSessionCountLabel",
+            Dock = DockStyle.Right,
+            Width = 64,
+            TextAlign = ContentAlignment.MiddleRight,
+            AutoSize = false,
+            ForeColor = LauncherTheme.PrimaryText,
+            Font = new Font("Segoe UI", 9F, FontStyle.Bold),
+            Text = "0"
         };
     }
 
