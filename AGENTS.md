@@ -23,7 +23,9 @@ dist/              # Generated standalone executable
 - Add feature folders only when real features are introduced.
 - Prefer Windows and .NET platform APIs over third-party dependencies.
 - The approved persistence is a workspace SQLite snapshot; session browsing must never write to the live OpenCode database.
-- Operator-approved exception: the confirmed right-click / Del-key session delete (`SessionDeleteService`) is the single approved writer to the live OpenCode database. It removes the chosen sessions and their messages from the live database and the workspace snapshot in one transaction per database, only after a confirmation dialog.
+- Operator-approved exceptions are the two session writers:
+  - `SessionDeleteService` — the confirmed right-click / Del-key delete. It removes the chosen sessions and their messages from the live database and the workspace snapshot in one transaction per database, only after a confirmation dialog.
+  - `SessionRenameService` — the per-row Rename button. It updates only `session_v2.title` for the chosen session in the live database and the workspace snapshot, after the new title is confirmed in a dialog. It changes no messages, ids, or timestamps.
 - Do not add other persistence, networking, or background services without approval.
 
 ## Change discipline

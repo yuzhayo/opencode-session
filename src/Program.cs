@@ -23,6 +23,7 @@ internal static class Program
         var repository = new SessionSnapshotRepository(paths);
         var sessionLauncher = new OpenCodeSessionLauncher();
         var deleteService = new SessionDeleteService(paths);
+        var renameService = new SessionRenameService(paths);
         var stateStore = new LauncherStateStore(paths);
 
         Application.Run(new SessionLauncherWindow(
@@ -30,6 +31,7 @@ internal static class Program
             repository,
             sessionLauncher,
             deleteService,
+            renameService,
             stateStore));
 
         return 0;

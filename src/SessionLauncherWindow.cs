@@ -6,6 +6,7 @@ internal sealed class SessionLauncherWindow : Form
     private readonly SessionSnapshotRepository _repository;
     private readonly OpenCodeSessionLauncher _sessionLauncher;
     private readonly SessionDeleteService _deleteService;
+    private readonly SessionRenameService _renameService;
     private readonly SessionListPanel _sessionList;
     private readonly ConversationPanel _conversation;
     private readonly SplitContainer _splitView;
@@ -21,12 +22,14 @@ internal sealed class SessionLauncherWindow : Form
         SessionSnapshotRepository repository,
         OpenCodeSessionLauncher sessionLauncher,
         SessionDeleteService deleteService,
+        SessionRenameService renameService,
         LauncherStateStore stateStore)
     {
         _snapshotService = snapshotService;
         _repository = repository;
         _sessionLauncher = sessionLauncher;
         _deleteService = deleteService;
+        _renameService = renameService;
         _stateStore = stateStore;
         _state = stateStore.Load();
 
@@ -72,6 +75,7 @@ internal sealed class SessionLauncherWindow : Form
         _sessionList.SessionSelected += HandleSessionSelected;
         _sessionList.SessionSelectionCleared += HandleSessionSelectionCleared;
         _sessionList.OpenRequested += HandleOpenRequested;
+        _sessionList.RenameRequested += HandleRenameRequested;
         _sessionList.SessionsDeleteRequested += HandleSessionsDeleteRequested;
         _conversation.ConversationOpenRequested += HandleConversationOpenRequested;
         Shown += HandleShown;
@@ -268,6 +272,52 @@ internal sealed class SessionLauncherWindow : Form
                 "Could not open session",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error);
+        }
+    }
+
+    private async void HandleRenameRequested(
+        object? sender,
+        SessionSummaryEventArgs e)
+    {
+        using var dialog = new SessionRenameDialog(e.Session.Title);
+        if (dialog.ShowDialog(this) != DialogResult.OK)
+        {
+            return;
+        }
+
+        var newTitle = dialog.NewTitle;
+        if (string.Equals(newTitle, e.Session.Title, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _sessionList.SetBusy(true);
+        _sessionList.SetStatus($"Renaming {e.Session.Id}…");
+
+        try
+        {
+            var result = await Task.Run(
+                    () => _renameService.Rename(e.Session.Id, newTitle))
+                .ConfigureAwait(true);
+
+            _sessionList.UpdateSessionTitle(e.Session.Id, newTitle);
+            _sessionList.SetStatus(result.SnapshotUpdated
+                ? $"Renamed {e.Session.Id}"
+                : $"Renamed {e.Session.Id} · refresh the copy to update the workspace snapshot");
+        }
+        catch (Exception error)
+        {
+            _sessionList.SetStatus("Rename failed");
+            MessageBox.Show(
+                this,
+                error.Message,
+                "Rename failed",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
+        }
+        finally
+        {
+            _sessionList.SetBusy(false);
         }
     }
 

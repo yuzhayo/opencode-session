@@ -23,6 +23,7 @@ internal sealed class SessionsDeleteRequestedEventArgs : EventArgs
 internal sealed class SessionListPanel : UserControl
 {
     private const string OpenColumnName = "open-session";
+    private const string RenameColumnName = "rename-session";
 
     private readonly Button _refreshButton;
     private readonly TextBox _searchBox;
@@ -109,6 +110,8 @@ internal sealed class SessionListPanel : UserControl
     public event EventHandler? SessionSelectionCleared;
 
     public event EventHandler<SessionSummaryEventArgs>? OpenRequested;
+
+    public event EventHandler<SessionSummaryEventArgs>? RenameRequested;
 
     public event EventHandler<SessionsDeleteRequestedEventArgs>? SessionsDeleteRequested;
 
@@ -336,6 +339,52 @@ internal sealed class SessionListPanel : UserControl
                 : null);
     }
 
+    public void UpdateSessionTitle(string sessionId, string title)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
+
+        _allSessions = _allSessions
+            .Select(session => string.Equals(
+                    session.Id,
+                    sessionId,
+                    StringComparison.Ordinal)
+                ? session with { Title = title }
+                : session)
+            .ToArray();
+
+        var sortedByTitle = string.Equals(
+            _sortColumnName,
+            "session-title",
+            StringComparison.Ordinal);
+        var filterActive = !string.IsNullOrWhiteSpace(_searchBox.Text);
+
+        if (sortedByTitle || filterActive)
+        {
+            ApplyFilter(sessionId);
+            return;
+        }
+
+        var titleColumn = _sessionTable.Columns["session-title"];
+        if (titleColumn is null)
+        {
+            return;
+        }
+
+        foreach (DataGridViewRow row in _sessionTable.Rows)
+        {
+            if (row.Tag is SessionSummary session
+                && string.Equals(session.Id, sessionId, StringComparison.Ordinal))
+            {
+                var updated = session with { Title = title };
+                row.Tag = updated;
+                row.Cells[titleColumn.Index].Value = title;
+                row.Cells[titleColumn.Index].ToolTipText =
+                    BuildTitleToolTip(updated);
+                break;
+            }
+        }
+    }
+
     private void ApplyFilter(string? preferredSessionId = null)
     {
         preferredSessionId ??=
@@ -374,6 +423,7 @@ internal sealed class SessionListPanel : UserControl
                     session.Title,
                     session.Id,
                     session.Directory,
+                    "Rename",
                     "Open");
 
                 var row = _sessionTable.Rows[rowIndex];
@@ -616,6 +666,24 @@ internal sealed class SessionListPanel : UserControl
         });
         table.Columns.Add(new DataGridViewButtonColumn
         {
+            Name = RenameColumnName,
+            HeaderText = string.Empty,
+            SortMode = DataGridViewColumnSortMode.NotSortable,
+            Width = 84,
+            MinimumWidth = 84,
+            FlatStyle = FlatStyle.Flat,
+            UseColumnTextForButtonValue = false,
+            DefaultCellStyle = new DataGridViewCellStyle
+            {
+                BackColor = LauncherTheme.RaisedBackground,
+                ForeColor = LauncherTheme.PrimaryText,
+                SelectionBackColor = LauncherTheme.Accent,
+                SelectionForeColor = Color.Black,
+                Alignment = DataGridViewContentAlignment.MiddleCenter
+            }
+        });
+        table.Columns.Add(new DataGridViewButtonColumn
+        {
             Name = OpenColumnName,
             HeaderText = string.Empty,
             SortMode = DataGridViewColumnSortMode.NotSortable,
@@ -652,15 +720,25 @@ internal sealed class SessionListPanel : UserControl
         DataGridViewCellEventArgs e)
     {
         if (e.RowIndex < 0
-            || _sessionTable.Columns[e.ColumnIndex].Name != OpenColumnName
+            || e.ColumnIndex < 0
             || _sessionTable.Rows[e.RowIndex].Tag is not SessionSummary session)
         {
             return;
         }
 
-        OpenRequested?.Invoke(
-            this,
-            new SessionSummaryEventArgs(session));
+        var columnName = _sessionTable.Columns[e.ColumnIndex].Name;
+        if (string.Equals(columnName, OpenColumnName, StringComparison.Ordinal))
+        {
+            OpenRequested?.Invoke(
+                this,
+                new SessionSummaryEventArgs(session));
+        }
+        else if (string.Equals(columnName, RenameColumnName, StringComparison.Ordinal))
+        {
+            RenameRequested?.Invoke(
+                this,
+                new SessionSummaryEventArgs(session));
+        }
     }
 
     private void HandleCellMouseDown(
