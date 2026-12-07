@@ -23,6 +23,7 @@ dist/              # Generated standalone executable
 - Add feature folders only when real features are introduced.
 - Prefer Windows and .NET platform APIs over third-party dependencies.
 - The approved persistence is a workspace SQLite snapshot; session browsing must never write to the live OpenCode database.
+- Conversation content has two layouts in OpenCode's data: pre-2.4 versions embed assistant items in `session_message.data.content`, and 2.4.x stores the same items in `session_part` (one row per `text`/`reasoning`/`tool` item, ordered by `ordinal`). `SessionSnapshotRepository` must read both; removing the `session_part` fallback makes 2.4.x conversations render prompts with no agent bubbles.
 - Operator-approved exceptions are the two session writers:
   - `SessionDeleteService` — the confirmed right-click / Del-key delete. It removes the chosen sessions and their messages from the live database and the workspace snapshot in one transaction per database, only after a confirmation dialog.
   - `SessionRenameService` — the per-row Rename button. It updates only `session_v2.title` for the chosen session in the live database and the workspace snapshot, after the new title is confirmed in a dialog. It changes no messages, ids, or timestamps.

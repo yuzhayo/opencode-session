@@ -35,6 +35,8 @@ Rename changes no messages, ids, or timestamps. Cancelling the dialog leaves the
 
 Browsing reads only `data\opencode-snapshot.db`, a copied workspace database. The table and conversation view never query the live OpenCode database, and browsing connections are read-only.
 
+Conversations render whichever layout OpenCode used to store them: older versions keep assistant text in the message row, OpenCode 2.4.x keeps it in the `session_part` table, and both are shown the same way.
+
 ## Refresh the copy
 
 Inside the application, click **Refresh copy**.

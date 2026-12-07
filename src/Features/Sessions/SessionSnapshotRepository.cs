@@ -74,9 +74,13 @@ internal sealed class SessionSnapshotRepository
         using var connection = CreateReadOnlyConnection();
         connection.Open();
 
+        // OpenCode 2.4 stores assistant content in session_part instead of the
+        // message row, so both sources are loaded once per conversation.
+        var partsByMessage = ReadMessageParts(connection, sessionId, cancellationToken);
+
         using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT type, data, time_created
+            SELECT id, type, data, time_created
             FROM session_message
             WHERE session_id = $session_id
             ORDER BY seq ASC;
@@ -90,11 +94,13 @@ internal sealed class SessionSnapshotRepository
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            var messageType = reader.GetString(0);
-            var data = reader.GetString(1);
-            var createdAt = FromUnixMilliseconds(reader.GetInt64(2));
+            var messageId = reader.GetString(0);
+            var messageType = reader.GetString(1);
+            var data = reader.GetString(2);
+            var createdAt = FromUnixMilliseconds(reader.GetInt64(3));
 
-            ParseMessage(entries, messageType, data, createdAt);
+            partsByMessage.TryGetValue(messageId, out var parts);
+            ParseMessage(entries, messageType, data, createdAt, parts);
         }
 
         return entries;
@@ -150,11 +156,67 @@ internal sealed class SessionSnapshotRepository
         return new SqliteConnection(connectionString);
     }
 
+    private static Dictionary<string, List<string>> ReadMessageParts(
+        SqliteConnection connection,
+        string sessionId,
+        CancellationToken cancellationToken)
+    {
+        var partsByMessage = new Dictionary<string, List<string>>(
+            StringComparer.Ordinal);
+
+        if (!TableExists(connection, "session_part"))
+        {
+            return partsByMessage;
+        }
+
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT message_id, data
+            FROM session_part
+            WHERE session_id = $session_id
+            ORDER BY message_id ASC, ordinal ASC;
+            """;
+        command.Parameters.AddWithValue("$session_id", sessionId);
+
+        using var reader = command.ExecuteReader();
+
+        while (reader.Read())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var messageId = reader.GetString(0);
+            if (!partsByMessage.TryGetValue(messageId, out var parts))
+            {
+                parts = [];
+                partsByMessage.Add(messageId, parts);
+            }
+
+            parts.Add(reader.GetString(1));
+        }
+
+        return partsByMessage;
+    }
+
+    private static bool TableExists(SqliteConnection connection, string tableName)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT 1
+            FROM sqlite_master
+            WHERE type = 'table' AND name = $name
+            LIMIT 1;
+            """;
+        command.Parameters.AddWithValue("$name", tableName);
+
+        return command.ExecuteScalar() is not null;
+    }
+
     private static void ParseMessage(
         ICollection<ConversationEntry> entries,
         string messageType,
         string data,
-        DateTimeOffset createdAt)
+        DateTimeOffset createdAt,
+        IReadOnlyList<string>? parts)
     {
         try
         {
@@ -172,7 +234,7 @@ internal sealed class SessionSnapshotRepository
                     break;
 
                 case "assistant":
-                    ParseAssistant(entries, root, createdAt);
+                    ParseAssistant(entries, root, createdAt, parts);
                     break;
 
                 case "system":
@@ -242,50 +304,82 @@ internal sealed class SessionSnapshotRepository
     private static void ParseAssistant(
         ICollection<ConversationEntry> entries,
         JsonElement root,
-        DateTimeOffset createdAt)
+        DateTimeOffset createdAt,
+        IReadOnlyList<string>? parts)
     {
-        if (!root.TryGetProperty("content", out var content)
-            || content.ValueKind != JsonValueKind.Array)
+        if (root.TryGetProperty("content", out var content)
+            && content.ValueKind == JsonValueKind.Array
+            && content.GetArrayLength() > 0)
+        {
+            foreach (var item in content.EnumerateArray())
+            {
+                AddAssistantItem(entries, item, createdAt);
+            }
+
+            return;
+        }
+
+        if (parts is null)
         {
             return;
         }
 
-        foreach (var item in content.EnumerateArray())
+        foreach (var part in parts)
         {
-            if (item.ValueKind != JsonValueKind.Object)
+            try
             {
-                continue;
+                using var document = JsonDocument.Parse(part);
+                AddAssistantItem(entries, document.RootElement, createdAt);
             }
-
-            switch (GetString(item, "type"))
+            catch (JsonException error)
             {
-                case "text":
-                    AddTextEntry(
-                        entries,
-                        ConversationEntryKind.Assistant,
+                AddTextEntry(
+                    entries,
+                    ConversationEntryKind.System,
+                    $"Could not decode a conversation part: {error.Message}",
+                    createdAt);
+            }
+        }
+    }
+
+    private static void AddAssistantItem(
+        ICollection<ConversationEntry> entries,
+        JsonElement item,
+        DateTimeOffset createdAt)
+    {
+        if (item.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+
+        switch (GetString(item, "type"))
+        {
+            case "text":
+                AddTextEntry(
+                    entries,
+                    ConversationEntryKind.Assistant,
+                    GetString(item, "text"),
+                    createdAt);
+                break;
+
+            case "reasoning":
+                AddTextEntry(
+                    entries,
+                    ConversationEntryKind.Reasoning,
+                    LimitText(
                         GetString(item, "text"),
-                        createdAt);
-                    break;
+                        MaximumReasoningLength,
+                        "reasoning"),
+                    createdAt);
+                break;
 
-                case "reasoning":
-                    AddTextEntry(
-                        entries,
-                        ConversationEntryKind.Reasoning,
-                        LimitText(
-                            GetString(item, "text"),
-                            MaximumReasoningLength,
-                            "reasoning"),
-                        createdAt);
-                    break;
-
-                case "tool":
-                    AddTextEntry(
-                        entries,
-                        ConversationEntryKind.Tool,
-                        BuildToolText(item),
-                        createdAt);
-                    break;
-            }
+            case "tool":
+                AddTextEntry(
+                    entries,
+                    ConversationEntryKind.Tool,
+                    BuildToolText(item),
+                    createdAt);
+                break;
         }
     }
 
