@@ -3,33 +3,34 @@ using System.Diagnostics;
 
 namespace opencodesessionlauncher;
 
-/// <summary>
-/// Resolves the OpenCode database path by asking the OpenCode CLI.
-/// <para>
-/// The CLI is located explicitly instead of trusting the ambient <c>PATH</c>:
-/// the launcher can run without the npm global directory on <c>PATH</c>, and an
-/// unrelated <c>opencode</c> earlier on <c>PATH</c> can report nothing. Every
-/// candidate is queried and its output validated before it is accepted.
-/// </para>
-/// </summary>
+internal sealed record OpenCodeDatabaseLocation(string DatabasePath, string? CliPath);
+
 internal static class OpenCodeDatabaseLocator
 {
     private const int DiscoveryTimeoutMilliseconds = 30_000;
 
-    public static string DiscoverDatabasePath()
+    public static string DiscoverDatabasePath() => DiscoverDatabase().DatabasePath;
+
+    public static OpenCodeDatabaseLocation DiscoverDatabase()
     {
+        var configuredPath = Environment.GetEnvironmentVariable("OPENCODE_DB");
+        if (configuredPath == ":memory:")
+        {
+            throw new InvalidOperationException("OpenCode is configured to use an in-memory database.");
+        }
+
+        if (!string.IsNullOrWhiteSpace(configuredPath) && Path.IsPathFullyQualified(configuredPath))
+        {
+            return new OpenCodeDatabaseLocation(RequireExistingDatabase(configuredPath), null);
+        }
+
         var attempts = new List<string>();
 
-        foreach (var commandPath in EnumerateCommandCandidates())
+        foreach (var commandPath in OpenCodeCliLocator.FindInstalledCommands())
         {
-            if (!File.Exists(commandPath))
-            {
-                continue;
-            }
-
             if (TryQueryDatabasePath(commandPath, out var databasePath, out var error))
             {
-                return databasePath;
+                return new OpenCodeDatabaseLocation(RequireExistingDatabase(databasePath), commandPath);
             }
 
             attempts.Add(string.IsNullOrWhiteSpace(error)
@@ -37,13 +38,9 @@ internal static class OpenCodeDatabaseLocator
                 : $"{commandPath} ({error})");
         }
 
-        // Last resort: the standard OpenCode data location, used only when the
-        // file actually exists. Keeps the feature working when the CLI cannot be
-        // located at all, without inventing a path that is not there.
-        var defaultPath = GetDefaultDatabasePath();
-        if (defaultPath is not null)
+        if (string.IsNullOrWhiteSpace(configuredPath) && GetDefaultDatabasePath() is { } defaultPath)
         {
-            return defaultPath;
+            return new OpenCodeDatabaseLocation(defaultPath, null);
         }
 
         var detail = attempts.Count == 0
@@ -54,80 +51,14 @@ internal static class OpenCodeDatabaseLocator
             $"OpenCode could not report its database path. Tried: {detail}");
     }
 
-    private static IEnumerable<string> EnumerateCommandCandidates()
+    private static string RequireExistingDatabase(string path)
     {
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        var applicationData = Environment.GetFolderPath(
-            Environment.SpecialFolder.ApplicationData);
-        if (TryAddCandidate(seen, applicationData, "npm", "opencode.cmd", out var npmCommand))
+        if (!Path.IsPathFullyQualified(path) || !File.Exists(path))
         {
-            yield return npmCommand;
+            throw new FileNotFoundException($"The live OpenCode database could not be found: {path}", path);
         }
 
-        var programFiles = Environment.GetFolderPath(
-            Environment.SpecialFolder.ProgramFiles);
-        if (TryAddCandidate(seen, programFiles, "nodejs", "opencode.cmd", out var nodeCommand))
-        {
-            yield return nodeCommand;
-        }
-
-        var pathValue = Environment.GetEnvironmentVariable("PATH");
-        if (string.IsNullOrWhiteSpace(pathValue))
-        {
-            yield break;
-        }
-
-        foreach (var directory in pathValue.Split(
-                     Path.PathSeparator,
-                     StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-        {
-            if (TryAddCandidate(seen, directory, null, "opencode.cmd", out var onPathCommand))
-            {
-                yield return onPathCommand;
-            }
-
-            if (TryAddCandidate(seen, directory, null, "opencode.exe", out var onPathExe))
-            {
-                yield return onPathExe;
-            }
-        }
-    }
-
-    private static bool TryAddCandidate(
-        HashSet<string> seen,
-        string? directory,
-        string? subdirectory,
-        string fileName,
-        out string candidate)
-    {
-        candidate = string.Empty;
-
-        if (string.IsNullOrWhiteSpace(directory))
-        {
-            return false;
-        }
-
-        string combined;
-        try
-        {
-            combined = string.IsNullOrWhiteSpace(subdirectory)
-                ? Path.Combine(directory, fileName)
-                : Path.Combine(directory, subdirectory, fileName);
-        }
-        catch (ArgumentException)
-        {
-            // Ignore malformed PATH entries and continue searching.
-            return false;
-        }
-
-        if (!seen.Add(combined))
-        {
-            return false;
-        }
-
-        candidate = combined;
-        return true;
+        return Path.GetFullPath(path);
     }
 
     private static bool TryQueryDatabasePath(
@@ -140,15 +71,25 @@ internal static class OpenCodeDatabaseLocator
 
         var startInfo = new ProcessStartInfo
         {
-            FileName = "cmd.exe",
-            // /s with doubled outer quotes runs a quoted command path correctly
-            // even when the path contains spaces.
-            Arguments = $"/d /s /c \"\"{commandPath}\" debug paths db\"",
+            FileName = commandPath,
             UseShellExecute = false,
             CreateNoWindow = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true
         };
+
+        if (string.Equals(Path.GetExtension(commandPath), ".cmd", StringComparison.OrdinalIgnoreCase))
+        {
+            startInfo.FileName = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+            startInfo.Environment["OPENCODE_SESSION_LAUNCHER_CLI"] = commandPath;
+            startInfo.Arguments = "/d /s /v:off /c \"\"%OPENCODE_SESSION_LAUNCHER_CLI%\" debug paths db\"";
+        }
+        else
+        {
+            startInfo.ArgumentList.Add("debug");
+            startInfo.ArgumentList.Add("paths");
+            startInfo.ArgumentList.Add("db");
+        }
 
         try
         {
@@ -191,7 +132,7 @@ internal static class OpenCodeDatabaseLocator
                 return false;
             }
 
-            databasePath = Path.GetFullPath(candidate);
+            databasePath = candidate;
             return true;
         }
         catch (Exception ex) when (
@@ -209,20 +150,19 @@ internal static class OpenCodeDatabaseLocator
 
     private static string? GetDefaultDatabasePath()
     {
-        var userProfile = Environment.GetFolderPath(
-            Environment.SpecialFolder.UserProfile);
-        if (string.IsNullOrWhiteSpace(userProfile))
+        var dataHome = Environment.GetEnvironmentVariable("XDG_DATA_HOME");
+        if (string.IsNullOrWhiteSpace(dataHome))
         {
-            return null;
+            var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            if (string.IsNullOrWhiteSpace(userProfile))
+            {
+                return null;
+            }
+
+            dataHome = Path.Combine(userProfile, ".local", "share");
         }
 
-        var candidate = Path.Combine(
-            userProfile,
-            ".local",
-            "share",
-            "opencode",
-            "opencode.db");
-
-        return File.Exists(candidate) ? candidate : null;
+        var candidate = Path.Combine(dataHome, "opencode", "opencode.db");
+        return Path.IsPathFullyQualified(candidate) && File.Exists(candidate) ? candidate : null;
     }
 }

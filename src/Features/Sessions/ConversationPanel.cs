@@ -1,8 +1,8 @@
 namespace opencodesessionlauncher;
 
 /// <summary>
-/// Right-pane owner. Shows exactly one of: blank CTA, loading message, error or
-/// informational message, or the bubble transcript. It decides <em>how</em> a
+/// Right-pane owner. Shows the open button, loading or status text, or the
+/// bubble transcript. It decides <em>how</em> a
 /// conversation renders; the window decides <em>when</em> one loads.
 /// </summary>
 internal sealed class ConversationPanel : UserControl
@@ -122,17 +122,6 @@ internal sealed class ConversationPanel : UserControl
         ShowStatusMessage(message, Color.IndianRed);
     }
 
-    public void ShowMessage(
-        string message,
-        Color? color = null)
-    {
-        _currentSession = null;
-        _currentEntries = [];
-        _sessionHeader.Text = "Conversation";
-        _titleToolTip.SetToolTip(_sessionHeader, null);
-        ShowStatusMessage(message, color ?? LauncherTheme.SecondaryText);
-    }
-
     protected override void Dispose(bool disposing)
     {
         if (disposing)
@@ -154,7 +143,7 @@ internal sealed class ConversationPanel : UserControl
             // Keep the filter toggles live here: a session whose only messages
             // are tools/reasoning/system can be revealed by unchecking a toggle.
             var message = _currentEntries.Count == 0
-                ? "This session has no conversation messages in the current snapshot."
+                ? "This session has no saved conversation messages."
                 : "No conversation messages match the current visibility filters.";
 
             _statusLabel.ForeColor = LauncherTheme.SecondaryText;

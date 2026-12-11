@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -7,18 +8,13 @@ namespace opencodesessionlauncher;
 internal sealed class OpenCodeSessionLauncher
 {
     private static readonly Regex SessionIdPattern = new(
-        @"^ses_[A-Za-z0-9]+$",
+        @"\Ases[A-Za-z0-9._-]+\z",
         RegexOptions.CultureInvariant);
 
-    public void Open(SessionSummary session)
+    public void OpenCli(SessionSummary session, string? cliPath)
     {
         ArgumentNullException.ThrowIfNull(session);
-
-        if (!SessionIdPattern.IsMatch(session.Id))
-        {
-            throw new InvalidDataException(
-                "The selected session has an invalid OpenCode session ID.");
-        }
+        ValidateSessionId(session.Id);
 
         if (!Directory.Exists(session.Directory))
         {
@@ -26,8 +22,16 @@ internal sealed class OpenCodeSessionLauncher
                 $"The session directory no longer exists: {session.Directory}");
         }
 
+        // A different CLI version can replace the shared service when it connects.
+        cliPath = OpenCodeCliLocator.FindRunningDesktopCli() ?? cliPath;
+        if (!File.Exists(cliPath))
+        {
+            cliPath = OpenCodeCliLocator.FindInstalledCommands().FirstOrDefault()
+                ?? throw new FileNotFoundException("The OpenCode CLI was not found on PATH or in its known install locations.");
+        }
+
         var powerShellPath = FindPowerShell();
-        var openSessionCommand = BuildOpenSessionCommand(session);
+        var openSessionCommand = BuildOpenSessionCommand(session, cliPath);
         var windowsTerminalPath = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "Microsoft",
@@ -48,6 +52,37 @@ internal sealed class OpenCodeSessionLauncher
             powerShellPath,
             openSessionCommand,
             session.Directory);
+    }
+
+    public void OpenDesktop(SessionSummary session)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ValidateSessionId(session.Id);
+
+        try
+        {
+            using var process = Process.Start(new ProcessStartInfo
+            {
+                FileName = $"opencode://session/{session.Id}",
+                UseShellExecute = true
+            });
+        }
+        catch (Win32Exception error)
+        {
+            throw new InvalidOperationException(
+                $"Windows could not open the session link. Check that OpenCode Desktop is installed and registered for opencode: links.\n\n{error.Message}",
+                error);
+        }
+    }
+
+    private static void ValidateSessionId(string sessionId)
+    {
+        if (sessionId.Length > 256
+            || sessionId.Contains("..", StringComparison.Ordinal)
+            || !SessionIdPattern.IsMatch(sessionId))
+        {
+            throw new InvalidDataException("The selected session has an invalid OpenCode session ID.");
+        }
     }
 
     private static void StartInWindowsTerminal(
@@ -71,7 +106,7 @@ internal sealed class OpenCodeSessionLauncher
             openSessionCommand,
             includeExecutable: true);
 
-        _ = Process.Start(startInfo)
+        using var process = Process.Start(startInfo)
             ?? throw new InvalidOperationException(
                 "Windows Terminal could not be started.");
     }
@@ -93,7 +128,7 @@ internal sealed class OpenCodeSessionLauncher
             openSessionCommand,
             includeExecutable: false);
 
-        _ = Process.Start(startInfo)
+        using var process = Process.Start(startInfo)
             ?? throw new InvalidOperationException(
                 "PowerShell could not be started.");
     }
@@ -120,11 +155,12 @@ internal sealed class OpenCodeSessionLauncher
         return Convert.ToBase64String(Encoding.Unicode.GetBytes(command));
     }
 
-    private static string BuildOpenSessionCommand(SessionSummary session)
+    private static string BuildOpenSessionCommand(SessionSummary session, string cliPath)
     {
         var escapedDirectory = session.Directory.Replace("'", "''");
-        return $"Set-Location -LiteralPath '{escapedDirectory}'; "
-            + $"& opencode --session '{session.Id}'";
+        var escapedCliPath = cliPath.Replace("'", "''");
+        return $"Set-Location -LiteralPath '{escapedDirectory}' -ErrorAction Stop; "
+            + $"& '{escapedCliPath}' --session '{session.Id}'";
     }
 
     private static string FindPowerShell()

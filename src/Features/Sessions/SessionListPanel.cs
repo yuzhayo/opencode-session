@@ -22,10 +22,11 @@ internal sealed class SessionsDeleteRequestedEventArgs : EventArgs
 
 internal sealed class SessionListPanel : UserControl
 {
-    private const string OpenColumnName = "open-session";
+    private const string OpenCliColumnName = "open-session";
+    private const string OpenDesktopColumnName = "open-desktop-session";
     private const string RenameColumnName = "rename-session";
 
-    private readonly Button _refreshButton;
+    private readonly Button _reloadButton;
     private readonly TextBox _searchBox;
     private readonly Button _clearButton;
     private readonly Label _statusLabel;
@@ -34,7 +35,6 @@ internal sealed class SessionListPanel : UserControl
     private readonly ToolStripMenuItem _deleteMenuItem;
 
     private IReadOnlyList<SessionSummary> _allSessions = [];
-    private DateTimeOffset? _snapshotUpdatedAt;
     private bool _isPopulating;
     private bool _isBusy;
     private int _anchorRowIndex = -1;
@@ -45,7 +45,7 @@ internal sealed class SessionListPanel : UserControl
     {
         BackColor = LauncherTheme.PanelBackground;
 
-        _refreshButton = CreateRefreshButton();
+        _reloadButton = CreateReloadButton();
         _searchBox = CreateSearchBox();
         _clearButton = CreateClearButton();
         _statusLabel = CreateStatusLabel();
@@ -86,13 +86,13 @@ internal sealed class SessionListPanel : UserControl
 
         toolbar.Controls.Add(_statusLabel);
         toolbar.Controls.Add(searchHost);
-        toolbar.Controls.Add(_refreshButton);
+        toolbar.Controls.Add(_reloadButton);
         toolbar.Controls.Add(_totalCountLabel);
 
         Controls.Add(_sessionTable);
         Controls.Add(toolbar);
 
-        _refreshButton.Click += (_, _) => RefreshRequested?.Invoke(this, EventArgs.Empty);
+        _reloadButton.Click += (_, _) => ReloadRequested?.Invoke(this, EventArgs.Empty);
         _searchBox.TextChanged += HandleSearchTextChanged;
         _clearButton.Click += (_, _) => _searchBox.Clear();
         _sessionTable.SelectionChanged += HandleSelectionChanged;
@@ -106,13 +106,15 @@ internal sealed class SessionListPanel : UserControl
         ApplyPersistedState(state);
     }
 
-    public event EventHandler? RefreshRequested;
+    public event EventHandler? ReloadRequested;
 
     public event EventHandler<SessionSummaryEventArgs>? SessionSelected;
 
     public event EventHandler? SessionSelectionCleared;
 
-    public event EventHandler<SessionSummaryEventArgs>? OpenRequested;
+    public event EventHandler<SessionSummaryEventArgs>? OpenCliRequested;
+
+    public event EventHandler<SessionSummaryEventArgs>? OpenDesktopRequested;
 
     public event EventHandler<SessionSummaryEventArgs>? RenameRequested;
 
@@ -120,11 +122,9 @@ internal sealed class SessionListPanel : UserControl
 
     public void SetSessions(
         IReadOnlyList<SessionSummary> sessions,
-        string? sessionToReselect,
-        DateTimeOffset? snapshotUpdatedAt)
+        string? sessionToReselect)
     {
         _allSessions = sessions;
-        _snapshotUpdatedAt = snapshotUpdatedAt;
         ApplyFilter(sessionToReselect);
     }
 
@@ -136,11 +136,10 @@ internal sealed class SessionListPanel : UserControl
     public void SetBusy(bool isBusy)
     {
         _isBusy = isBusy;
-        _refreshButton.Enabled = !isBusy;
+        _reloadButton.Enabled = !isBusy;
         _searchBox.Enabled = !isBusy;
         _clearButton.Enabled = !isBusy && _searchBox.TextLength > 0;
         _sessionTable.Enabled = !isBusy;
-        _refreshButton.Text = isBusy ? "Refreshing…" : "Refresh copy";
         Cursor = isBusy ? Cursors.WaitCursor : Cursors.Default;
     }
 
@@ -153,7 +152,7 @@ internal sealed class SessionListPanel : UserControl
     private void LayoutSearchHost(Panel host)
     {
         // The host draws the visible box (fixed border) at the same height as
-        // the Refresh button; the borderless text box is centred inside it.
+        // the Reload button; the borderless text box is centred inside it.
         const int leftInset = 8;
         var boxHeight = _searchBox.PreferredHeight;
 
@@ -466,7 +465,8 @@ internal sealed class SessionListPanel : UserControl
                     session.Directory,
                     session.LastLogAt?.ToString("yyyy-MM-dd HH:mm") ?? "—",
                     "Rename",
-                    "Open");
+                    "Open CLI",
+                    "Open Desktop");
 
                 var row = _sessionTable.Rows[rowIndex];
                 row.Tag = session;
@@ -539,15 +539,9 @@ internal sealed class SessionListPanel : UserControl
     {
         _totalCountLabel.Text = _allSessions.Count.ToString("N0");
 
-        var updatedText = _snapshotUpdatedAt is null
-            ? "snapshot time unavailable"
-            : $"snapshot {_snapshotUpdatedAt:yyyy-MM-dd HH:mm:ss}";
-
-        var countText = visibleSessionCount == _allSessions.Count
+        _statusLabel.Text = visibleSessionCount == _allSessions.Count
             ? $"{_allSessions.Count:N0} sessions"
             : $"{visibleSessionCount:N0} of {_allSessions.Count:N0} sessions";
-
-        _statusLabel.Text = $"{countText}  ·  {updatedText}";
     }
 
     private static string BuildTitleToolTip(SessionSummary session)
@@ -559,14 +553,14 @@ internal sealed class SessionListPanel : UserControl
         return $"{session.Title}\n{type}{archived}";
     }
 
-    private static Button CreateRefreshButton()
+    private static Button CreateReloadButton()
     {
         return new Button
         {
-            Name = "RefreshSnapshotButton",
+            Name = "ReloadButton",
             Dock = DockStyle.Left,
             Width = 118,
-            Text = "Refresh copy",
+            Text = "Reload",
             FlatStyle = FlatStyle.Flat,
             BackColor = LauncherTheme.RaisedBackground,
             ForeColor = LauncherTheme.PrimaryText,
@@ -624,7 +618,7 @@ internal sealed class SessionListPanel : UserControl
             AutoEllipsis = false,
             ForeColor = LauncherTheme.SecondaryText,
             Font = new Font("Segoe UI", 9F),
-            Text = "No snapshot loaded"
+            Text = "No sessions loaded"
         };
     }
 
@@ -731,44 +725,33 @@ internal sealed class SessionListPanel : UserControl
             Width = 132,
             MinimumWidth = 118
         });
-        table.Columns.Add(new DataGridViewButtonColumn
-        {
-            Name = RenameColumnName,
-            HeaderText = string.Empty,
-            SortMode = DataGridViewColumnSortMode.NotSortable,
-            Width = 84,
-            MinimumWidth = 84,
-            FlatStyle = FlatStyle.Flat,
-            UseColumnTextForButtonValue = false,
-            DefaultCellStyle = new DataGridViewCellStyle
-            {
-                BackColor = LauncherTheme.RaisedBackground,
-                ForeColor = LauncherTheme.PrimaryText,
-                SelectionBackColor = LauncherTheme.Accent,
-                SelectionForeColor = Color.Black,
-                Alignment = DataGridViewContentAlignment.MiddleCenter
-            }
-        });
-        table.Columns.Add(new DataGridViewButtonColumn
-        {
-            Name = OpenColumnName,
-            HeaderText = string.Empty,
-            SortMode = DataGridViewColumnSortMode.NotSortable,
-            Width = 72,
-            MinimumWidth = 72,
-            FlatStyle = FlatStyle.Flat,
-            UseColumnTextForButtonValue = false,
-            DefaultCellStyle = new DataGridViewCellStyle
-            {
-                BackColor = LauncherTheme.RaisedBackground,
-                ForeColor = LauncherTheme.PrimaryText,
-                SelectionBackColor = LauncherTheme.Accent,
-                SelectionForeColor = Color.Black,
-                Alignment = DataGridViewContentAlignment.MiddleCenter
-            }
-        });
+        table.Columns.Add(CreateActionColumn(RenameColumnName, 84));
+        table.Columns.Add(CreateActionColumn(OpenCliColumnName, 80));
+        table.Columns.Add(CreateActionColumn(OpenDesktopColumnName, 110));
 
         return table;
+    }
+
+    private static DataGridViewButtonColumn CreateActionColumn(string name, int width)
+    {
+        return new DataGridViewButtonColumn
+        {
+            Name = name,
+            HeaderText = string.Empty,
+            SortMode = DataGridViewColumnSortMode.NotSortable,
+            Width = width,
+            MinimumWidth = width,
+            FlatStyle = FlatStyle.Flat,
+            UseColumnTextForButtonValue = false,
+            DefaultCellStyle = new DataGridViewCellStyle
+            {
+                BackColor = LauncherTheme.RaisedBackground,
+                ForeColor = LauncherTheme.PrimaryText,
+                SelectionBackColor = LauncherTheme.Accent,
+                SelectionForeColor = Color.Black,
+                Alignment = DataGridViewContentAlignment.MiddleCenter
+            }
+        };
     }
 
     private void HandleSelectionChanged(object? sender, EventArgs e)
@@ -793,18 +776,17 @@ internal sealed class SessionListPanel : UserControl
             return;
         }
 
-        var columnName = _sessionTable.Columns[e.ColumnIndex].Name;
-        if (string.Equals(columnName, OpenColumnName, StringComparison.Ordinal))
+        switch (_sessionTable.Columns[e.ColumnIndex].Name)
         {
-            OpenRequested?.Invoke(
-                this,
-                new SessionSummaryEventArgs(session));
-        }
-        else if (string.Equals(columnName, RenameColumnName, StringComparison.Ordinal))
-        {
-            RenameRequested?.Invoke(
-                this,
-                new SessionSummaryEventArgs(session));
+            case OpenCliColumnName:
+                OpenCliRequested?.Invoke(this, new SessionSummaryEventArgs(session));
+                break;
+            case OpenDesktopColumnName:
+                OpenDesktopRequested?.Invoke(this, new SessionSummaryEventArgs(session));
+                break;
+            case RenameColumnName:
+                RenameRequested?.Invoke(this, new SessionSummaryEventArgs(session));
+                break;
         }
     }
 

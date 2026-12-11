@@ -2,8 +2,7 @@ namespace opencodesessionlauncher;
 
 internal sealed class SessionLauncherWindow : Form
 {
-    private readonly SessionSnapshotService _snapshotService;
-    private readonly SessionSnapshotRepository _repository;
+    private readonly SessionRepository _repository;
     private readonly OpenCodeSessionLauncher _sessionLauncher;
     private readonly SessionDeleteService _deleteService;
     private readonly SessionRenameService _renameService;
@@ -13,19 +12,18 @@ internal sealed class SessionLauncherWindow : Form
     private readonly LauncherStateStore _stateStore;
     private readonly LauncherState _state;
 
+    private OpenCodeDatabaseLocation? _database;
     private CancellationTokenSource? _conversationLoad;
     private SessionSummary? _selectedSession;
     private string? _selectedSessionId;
 
     public SessionLauncherWindow(
-        SessionSnapshotService snapshotService,
-        SessionSnapshotRepository repository,
+        SessionRepository repository,
         OpenCodeSessionLauncher sessionLauncher,
         SessionDeleteService deleteService,
         SessionRenameService renameService,
         LauncherStateStore stateStore)
     {
-        _snapshotService = snapshotService;
         _repository = repository;
         _sessionLauncher = sessionLauncher;
         _deleteService = deleteService;
@@ -58,7 +56,7 @@ internal sealed class SessionLauncherWindow : Form
             Dock = DockStyle.Fill,
             Orientation = Orientation.Vertical,
             Size = ClientSize,
-            SplitterDistance = ClientSize.Width / 2,
+            SplitterDistance = ClientSize.Width * 57 / 100,
             SplitterWidth = 5,
             Panel1MinSize = 450,
             Panel2MinSize = 400,
@@ -71,10 +69,11 @@ internal sealed class SessionLauncherWindow : Form
 
         ApplyWindowState(_state);
 
-        _sessionList.RefreshRequested += HandleRefreshRequested;
+        _sessionList.ReloadRequested += HandleReloadRequested;
         _sessionList.SessionSelected += HandleSessionSelected;
         _sessionList.SessionSelectionCleared += HandleSessionSelectionCleared;
-        _sessionList.OpenRequested += HandleOpenRequested;
+        _sessionList.OpenCliRequested += HandleOpenCliRequested;
+        _sessionList.OpenDesktopRequested += HandleOpenDesktopRequested;
         _sessionList.RenameRequested += HandleRenameRequested;
         _sessionList.SessionsDeleteRequested += HandleSessionsDeleteRequested;
         _conversation.ConversationOpenRequested += HandleConversationOpenRequested;
@@ -188,39 +187,9 @@ internal sealed class SessionLauncherWindow : Form
         await LoadSessionsAsync().ConfigureAwait(true);
     }
 
-    private async void HandleRefreshRequested(object? sender, EventArgs e)
+    private async void HandleReloadRequested(object? sender, EventArgs e)
     {
-        _conversationLoad?.Cancel();
-        _sessionList.SetBusy(true);
-        _sessionList.SetStatus("Creating a safe copy of the OpenCode database…");
-        _conversation.ShowMessage(
-            "Refreshing the workspace database copy. The previous copy remains available until validation succeeds.");
-
-        try
-        {
-            var result = await Task.Run(_snapshotService.Refresh)
-                .ConfigureAwait(true);
-
-            _sessionList.SetStatus(
-                $"Snapshot ready · {result.SessionCount:N0} sessions · {FormatBytes(result.Bytes)}");
-
-            await LoadSessionsAsync(_selectedSessionId).ConfigureAwait(true);
-        }
-        catch (Exception error)
-        {
-            _sessionList.SetStatus("Snapshot refresh failed");
-            _conversation.ShowError(error.Message);
-            MessageBox.Show(
-                this,
-                error.Message,
-                "Snapshot refresh failed",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Error);
-        }
-        finally
-        {
-            _sessionList.SetBusy(false);
-        }
+        await LoadSessionsAsync(_selectedSessionId).ConfigureAwait(true);
     }
 
     private void HandleSessionSelected(
@@ -248,28 +217,64 @@ internal sealed class SessionLauncherWindow : Form
         object? sender,
         EventArgs e)
     {
-        if (_selectedSession is not null)
+        if (_database is { } database && _selectedSession is { } session)
         {
-            await LoadConversationAsync(_selectedSession).ConfigureAwait(true);
+            await LoadConversationAsync(session, database.DatabasePath).ConfigureAwait(true);
         }
     }
 
-    private void HandleOpenRequested(
+    private async void HandleOpenCliRequested(
+        object? sender,
+        SessionSummaryEventArgs e)
+    {
+        if (_database is not { } database)
+        {
+            return;
+        }
+
+        _sessionList.SetBusy(true);
+        try
+        {
+            await Task.Run(() => _repository.EnsureSessionExists(database.DatabasePath, e.Session.Id))
+                .ConfigureAwait(true);
+
+            if (!IsDisposed)
+            {
+                _sessionLauncher.OpenCli(e.Session, database.CliPath);
+                _sessionList.SetStatus($"Sent {e.Session.Id} to the OpenCode CLI");
+            }
+        }
+        catch (Exception error)
+        {
+            if (!IsDisposed)
+            {
+                MessageBox.Show(this, error.Message, "Could not open in CLI", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+        finally
+        {
+            if (!IsDisposed)
+            {
+                _sessionList.SetBusy(false);
+            }
+        }
+    }
+
+    private void HandleOpenDesktopRequested(
         object? sender,
         SessionSummaryEventArgs e)
     {
         try
         {
-            _sessionLauncher.Open(e.Session);
-            _sessionList.SetStatus(
-                $"Opened {e.Session.Id} in {e.Session.Directory}");
+            _sessionLauncher.OpenDesktop(e.Session);
+            _sessionList.SetStatus($"Sent {e.Session.Id} to OpenCode Desktop");
         }
         catch (Exception error)
         {
             MessageBox.Show(
                 this,
                 error.Message,
-                "Could not open session",
+                "Could not open in Desktop",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error);
         }
@@ -279,6 +284,11 @@ internal sealed class SessionLauncherWindow : Form
         object? sender,
         SessionSummaryEventArgs e)
     {
+        if (_database is not { } database)
+        {
+            return;
+        }
+
         using var dialog = new SessionRenameDialog(e.Session.Title);
         if (dialog.ShowDialog(this) != DialogResult.OK)
         {
@@ -296,14 +306,12 @@ internal sealed class SessionLauncherWindow : Form
 
         try
         {
-            var result = await Task.Run(
-                    () => _renameService.Rename(e.Session.Id, newTitle))
+            await Task.Run(
+                    () => _renameService.Rename(database.DatabasePath, e.Session.Id, newTitle))
                 .ConfigureAwait(true);
 
             _sessionList.UpdateSessionTitle(e.Session.Id, newTitle);
-            _sessionList.SetStatus(result.SnapshotUpdated
-                ? $"Renamed {e.Session.Id}"
-                : $"Renamed {e.Session.Id} · refresh the copy to update the workspace snapshot");
+            _sessionList.SetStatus($"Renamed {e.Session.Id}");
         }
         catch (Exception error)
         {
@@ -325,62 +333,34 @@ internal sealed class SessionLauncherWindow : Form
         object? sender,
         SessionsDeleteRequestedEventArgs e)
     {
-        var ids = e.Sessions.Select(session => session.Id).ToArray();
-
-        long messageCount = -1;
-        try
-        {
-            messageCount = await Task.Run(() => _repository.CountMessages(ids))
-                .ConfigureAwait(true);
-        }
-        catch (Exception)
-        {
-            // The confirm dialog still works without the exact message count.
-        }
-
-        var title = e.Sessions.Count == 1
-            ? "Delete session permanently?"
-            : $"Delete {e.Sessions.Count} sessions permanently?";
-
-        var examples = string.Join(
-            Environment.NewLine,
-            e.Sessions
-                .Take(5)
-                .Select(session => $"• {session.Title} ({session.Id})"));
-        if (e.Sessions.Count > 5)
-        {
-            examples += $"{Environment.NewLine}• …and {e.Sessions.Count - 5} more";
-        }
-
-        var countText = messageCount >= 0
-            ? $"{e.Sessions.Count:N0} session(s) and {messageCount:N0} message(s)"
-            : $"{e.Sessions.Count:N0} session(s) and their messages";
-
-        var message =
-            $"This permanently deletes {countText} from the OpenCode database and the workspace copy."
-            + Environment.NewLine + Environment.NewLine
-            + examples
-            + Environment.NewLine + Environment.NewLine
-            + "They are also removed from OpenCode itself and cannot be recovered. "
-            + "Do not delete a session you are actively using in OpenCode.";
-
-        if (MessageBox.Show(
-                this,
-                message,
-                title,
-                MessageBoxButtons.YesNo,
-                MessageBoxIcon.Warning,
-                MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+        if (_database is not { } database)
         {
             return;
         }
 
+        var ids = e.Sessions.Select(session => session.Id).ToArray();
         _sessionList.SetBusy(true);
-        _sessionList.SetStatus($"Deleting {e.Sessions.Count:N0} session(s)…");
 
         try
         {
-            var result = await Task.Run(() => _deleteService.Delete(ids))
+            long messageCount = -1;
+            try
+            {
+                messageCount = await Task.Run(() => _repository.CountMessages(database.DatabasePath, ids))
+                    .ConfigureAwait(true);
+            }
+            catch (Exception)
+            {
+                // The confirm dialog still works without the exact message count.
+            }
+
+            if (IsDisposed || !ConfirmDelete(e.Sessions, messageCount))
+            {
+                return;
+            }
+
+            _sessionList.SetStatus($"Deleting {e.Sessions.Count:N0} session(s)…");
+            var result = await Task.Run(() => _deleteService.Delete(database.DatabasePath, ids))
                 .ConfigureAwait(true);
 
             var sessionToKeep =
@@ -409,34 +389,78 @@ internal sealed class SessionLauncherWindow : Form
         }
     }
 
+    private bool ConfirmDelete(IReadOnlyList<SessionSummary> sessions, long messageCount)
+    {
+        var title = sessions.Count == 1
+            ? "Delete session permanently?"
+            : $"Delete {sessions.Count} sessions permanently?";
+
+        var examples = string.Join(
+            Environment.NewLine,
+            sessions.Take(5).Select(session => $"• {session.Title} ({session.Id})"));
+        if (sessions.Count > 5)
+        {
+            examples += $"{Environment.NewLine}• …and {sessions.Count - 5} more";
+        }
+
+        var countText = messageCount >= 0
+            ? $"{sessions.Count:N0} session(s) and {messageCount:N0} message(s)"
+            : $"{sessions.Count:N0} session(s) and their messages";
+
+        var message =
+            $"This permanently deletes {countText} from the live OpenCode database."
+            + Environment.NewLine + Environment.NewLine
+            + examples
+            + Environment.NewLine + Environment.NewLine
+            + "Do not delete a session you are actively using in OpenCode.";
+
+        return MessageBox.Show(
+            this,
+            message,
+            title,
+            MessageBoxButtons.YesNo,
+            MessageBoxIcon.Warning,
+            MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+    }
+
     private async Task LoadSessionsAsync(string? sessionToReselect = null)
     {
-        if (!_repository.SnapshotExists)
-        {
-            _sessionList.SetStatus("No workspace copy · click Refresh copy");
-            _conversation.ShowMessage(
-                "No copied database exists yet. Click “Refresh copy” or run refresh-opencode-snapshot.bat.");
-            return;
-        }
+        _database = null;
+        _conversationLoad?.Cancel();
+        _sessionList.SetBusy(true);
+        _sessionList.SetStatus("Reading the live OpenCode database…");
 
         try
         {
-            var sessions = await Task.Run(() => _repository.GetSessions())
+            var (database, sessions) = await Task.Run(_repository.LoadSessions)
                 .ConfigureAwait(true);
 
-            _sessionList.SetSessions(
-                sessions,
-                sessionToReselect,
-                _repository.SnapshotUpdatedAt);
+            if (!IsDisposed)
+            {
+                _database = database;
+                _sessionList.SetSessions(sessions, sessionToReselect);
+            }
         }
         catch (Exception error)
         {
-            _sessionList.SetStatus("Could not read the workspace copy");
-            _conversation.ShowError(error.Message);
+            if (!IsDisposed)
+            {
+                _database = null;
+                _sessionList.SetSessions([], null);
+                _sessionList.SetStatus("Could not read the live OpenCode database");
+                _conversation.ShowError(error.Message);
+            }
+        }
+        finally
+        {
+            if (!IsDisposed)
+            {
+                _sessionList.SetBusy(false);
+            }
         }
     }
 
-    private async Task LoadConversationAsync(SessionSummary session)
+    private async Task LoadConversationAsync(SessionSummary session, string databasePath)
     {
         _selectedSessionId = session.Id;
 
@@ -451,6 +475,7 @@ internal sealed class SessionLauncherWindow : Form
         {
             var entries = await Task.Run(
                     () => _repository.GetConversation(
+                        databasePath,
                         session.Id,
                         cancellationToken),
                     cancellationToken)
@@ -485,20 +510,5 @@ internal sealed class SessionLauncherWindow : Form
         var version = Application.ProductVersion;
         var metadataIndex = version.IndexOf('+');
         return metadataIndex >= 0 ? version[..metadataIndex] : version;
-    }
-
-    private static string FormatBytes(long bytes)
-    {
-        string[] units = ["B", "KB", "MB", "GB", "TB"];
-        var value = (double)bytes;
-        var unitIndex = 0;
-
-        while (value >= 1024 && unitIndex < units.Length - 1)
-        {
-            value /= 1024;
-            unitIndex++;
-        }
-
-        return $"{value:0.##} {units[unitIndex]}";
     }
 }

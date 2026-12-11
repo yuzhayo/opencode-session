@@ -4,15 +4,18 @@
 
 These rules apply to this repository. Preserve user instructions and keep the tool as a small, standalone Windows desktop application.
 
+**Latest change:** Read the live OpenCode database and add separate Open CLI and Open Desktop row actions.
+
 ## Project shape
 
 ```text
-src/               # Application source
+src/Features/Sessions/ # Session UI, browsing, launching, confirmed writes, and manual backups
+src/Infrastructure/    # OpenCode CLI and database discovery, launcher paths, and saved layout
 assets/            # Application icon source and Windows icon
-data/              # Generated read-only OpenCode database snapshot
+data/              # Generated launcher settings and optional manual backup files
 opencode-session-launcher.csproj # Build and publish configuration
 build.ps1          # Reproducible release build
-refresh-opencode-snapshot.bat # Independent snapshot refresh entrypoint
+refresh-opencode-snapshot.bat # Independent manual backup entrypoint
 dist/              # Generated standalone executable
 ```
 
@@ -22,11 +25,12 @@ dist/              # Generated standalone executable
 - Keep window presentation and interaction in its owning window class.
 - Add feature folders only when real features are introduced.
 - Prefer Windows and .NET platform APIs over third-party dependencies.
-- The approved persistence is a workspace SQLite snapshot; session browsing must never write to the live OpenCode database.
-- Conversation content has two layouts in OpenCode's data: pre-2.4 versions embed assistant items in `session_message.data.content`, and 2.4.x stores the same items in `session_part` (one row per `text`/`reasoning`/`tool` item, ordered by `ordinal`). `SessionSnapshotRepository` must read both; removing the `session_part` fallback makes 2.4.x conversations render prompts with no agent bubbles.
+- `SessionRepository` reads the live database using read-only connections. All database actions use the target resolved for the loaded list. **Reload** reads fresh data. The headless backup command is independent of the GUI.
+- Conversation content can be embedded in `session_message.data.content` or stored in `session_part` (one row per `text`/`reasoning`/`tool` item, ordered by `ordinal`). Read both layouts in one read transaction for a consistent transcript on the live database.
+- `OpenCodeCliLocator` owns installed CLI discovery. `OpenCodeSessionLauncher` opens the clicked session using the CLI or Windows' registered Desktop session link.
 - Operator-approved exceptions are the two session writers:
-  - `SessionDeleteService` — the confirmed right-click / Del-key delete. It removes the chosen sessions and their messages from the live database and the workspace snapshot in one transaction per database, only after a confirmation dialog.
-  - `SessionRenameService` — the per-row Rename button. It updates only `session_v2.title` for the chosen session in the live database and the workspace snapshot, after the new title is confirmed in a dialog. It changes no messages, ids, or timestamps.
+  - `SessionDeleteService` — the confirmed right-click / Del-key delete. It removes the chosen sessions and their messages from the live database in one transaction, only after a confirmation dialog.
+  - `SessionRenameService` — the per-row Rename button. It updates only `session_v2.title` for the chosen session in the live database after the new title is confirmed in a dialog.
 - Do not add other persistence, networking, or background services without approval.
 
 ## Change discipline
@@ -34,6 +38,7 @@ dist/              # Generated standalone executable
 - Make focused changes and avoid speculative abstractions.
 - Keep generated files out of source control.
 - Build the release executable after application changes.
+- Test destructive actions against isolated sample data. Launch the verified release executable with the saved layout and leave it open.
 - Report any validation that could not be run.
 
 ## Version, commit, and push (every completed change)

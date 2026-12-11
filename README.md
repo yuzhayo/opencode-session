@@ -7,47 +7,46 @@ A standalone Windows desktop browser for OpenCode session data, with permanent c
 - Lists each session's title, ID, project path, and latest conversation log date and time in a table on the left.
 - Wraps long titles instead of shortening them with an ellipsis.
 - Searches sessions by title, ID, or project path.
-- Shows the selected conversation as chat bubbles in a panel on the right. The panel starts blank with an **OPEN CONVERSATION** button; selecting a row only arms that button, it never auto-loads, including after refresh or while searching. Pressing the button shows a loading state, then the conversation opens scrolled to the newest message (user messages on the right, assistant on the left, and tool, reasoning, and system entries in their own colours).
+- Shows the selected conversation as chat bubbles in a panel on the right. Selecting a row enables **OPEN CONVERSATION**. Pressing it reads the latest saved messages and opens the conversation at the newest message (user messages on the right, assistant on the left, and tool, reasoning, and system entries in their own colours).
 - Hides tool, reasoning, or system entries with three independent toggles; all three are on by default, so only user and assistant messages show until a toggle is turned off.
-- Opens a session in a new terminal at its project path.
-- Renames a session in place from its row **Rename** button, like OpenCode's `/rename`, and updates the title in the live database and the workspace copy.
+- **Open CLI** opens the row's session in a terminal at its project path. The launcher uses the installed CLI's full path and prefers the Desktop CLI binary if it is already running, so it can reuse that OpenCode service.
+- **Open Desktop** opens the row's session through the installed OpenCode Desktop app's registered session link.
+- Renames a session in place with its row's **Rename** button, like OpenCode's `/rename`.
 - Selects rows like Explorer: left-click selects one, Ctrl+left-click toggles rows, Shift+left-click selects a range, Ctrl+A selects all.
 - Deletes sessions permanently from the right-click menu or with the Del key.
-- Remembers your column widths and sort order in `data\launcher-state.json`, saved once when the window closes; the sort is re-applied after every refresh, delete, or search.
+- Remembers your layout, column widths, and sort order in `data\launcher-state.json` when the window closes.
 
-Column sizes are stored as proportions for the title and path columns and as pixel widths for the ID and Open columns, so they survive a window resize. Pixel widths are not re-scaled when the display scaling (DPI) changes.
+Column sizes are stored as proportions for the title and path columns and as pixel widths for the other columns. Pixel widths are not re-scaled when the display scaling (DPI) changes.
 
 ## Permanent delete
 
 Right-click one or more selected rows and choose **Delete session(s) permanently**, or press Del. A confirmation dialog shows how many sessions and messages will be removed, with the option defaulting to No.
 
-Deletion runs in one transaction per database: the live OpenCode database first, then the workspace copy. Sessions and their messages are removed from both, so a later refresh does not bring them back. The change also applies in OpenCode itself and cannot be undone.
+Deletion removes the sessions and their messages from the live OpenCode database in one transaction. The launcher removes the deleted rows in place to preserve scroll position. Any manual backups stay as they were when created.
 
 Do not delete a session you are actively using in OpenCode. There is no automatic active-session protection; the confirmation dialog is the safeguard.
 
 ## Rename a session
 
-Click the **Rename** button on a row, type the new title, and confirm. This is the same result as the `/rename` command inside OpenCode: only the session title changes. The new title is written to the live OpenCode database and to the workspace copy, so it survives a refresh and appears in OpenCode itself.
+Click the **Rename** button on a row, type the new title, and confirm. The new title is saved directly in the live OpenCode database and appears in OpenCode itself.
 
 Rename changes no messages, ids, or timestamps. Cancelling the dialog leaves the session untouched.
 
 ## Browsing data
 
-Browsing reads only `data\opencode-snapshot.db`, a copied workspace database. The table and conversation view never query the live OpenCode database, and browsing connections are read-only.
+The launcher reads the live OpenCode database on startup. Click **Reload** to reread the list and dates from OpenCode. Browsing is read-only and needs no workspace copy.
 
 Conversations render whichever layout OpenCode used to store them: older versions keep assistant text in the message row, OpenCode 2.4.x keeps it in the `session_part` table, and both are shown the same way.
 
-## Refresh the copy
+## Manual backup
 
-Inside the application, click **Refresh copy**.
-
-Alternatively, run:
+To make or replace a point-in-time backup at `data\opencode-snapshot.db`, run:
 
 ```text
 refresh-opencode-snapshot.bat
 ```
 
-The refresh discovers the source path with `opencode debug paths db`, opens it read-only, creates a consistent SQLite online backup, validates the new file, and only then replaces the previous workspace copy. The live database is never modified by a refresh.
+The backup uses the live database as a read-only source. It validates the new copy before replacing the previous one. Backup files are independent of the launcher view and its Rename and Delete actions.
 
 Generated private data lives in `data\` and is excluded by `.gitignore`.
 

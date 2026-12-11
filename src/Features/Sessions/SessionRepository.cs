@@ -4,7 +4,7 @@ using Microsoft.Data.Sqlite;
 
 namespace opencodesessionlauncher;
 
-internal sealed class SessionSnapshotRepository
+internal sealed class SessionRepository
 {
     private const int MaximumTechnicalDetailLength = 2_000;
     private const int MaximumReasoningLength = 4_000;
@@ -14,23 +14,15 @@ internal sealed class SessionSnapshotRepository
         WriteIndented = true
     };
 
-    private readonly LauncherPaths _paths;
-
-    public SessionSnapshotRepository(LauncherPaths paths)
+    public (OpenCodeDatabaseLocation Database, IReadOnlyList<SessionSummary> Sessions) LoadSessions()
     {
-        _paths = paths;
+        var database = OpenCodeDatabaseLocator.DiscoverDatabase();
+        return (database, GetSessions(database.DatabasePath));
     }
 
-    public bool SnapshotExists => File.Exists(_paths.SnapshotDatabasePath);
-
-    public DateTimeOffset? SnapshotUpdatedAt => SnapshotExists
-        ? new DateTimeOffset(File.GetLastWriteTime(_paths.SnapshotDatabasePath))
-        : null;
-
-    public IReadOnlyList<SessionSummary> GetSessions(
-        CancellationToken cancellationToken = default)
+    private static IReadOnlyList<SessionSummary> GetSessions(string databasePath)
     {
-        using var connection = CreateReadOnlyConnection();
+        using var connection = CreateReadOnlyConnection(databasePath);
         connection.Open();
 
         using var command = connection.CreateCommand();
@@ -56,8 +48,6 @@ internal sealed class SessionSnapshotRepository
 
         while (reader.Read())
         {
-            cancellationToken.ThrowIfCancellationRequested();
-
             sessions.Add(new SessionSummary(
                 reader.GetString(0),
                 reader.GetString(1),
@@ -72,19 +62,21 @@ internal sealed class SessionSnapshotRepository
     }
 
     public IReadOnlyList<ConversationEntry> GetConversation(
+        string databasePath,
         string sessionId,
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
 
-        using var connection = CreateReadOnlyConnection();
+        using var connection = CreateReadOnlyConnection(databasePath);
         connection.Open();
+        using var transaction = connection.BeginTransaction(deferred: true);
 
-        // OpenCode 2.4 stores assistant content in session_part instead of the
-        // message row, so both sources are loaded once per conversation.
-        var partsByMessage = ReadMessageParts(connection, sessionId, cancellationToken);
+        // Read both layouts from the same database state while OpenCode writes new entries.
+        var partsByMessage = ReadMessageParts(connection, transaction, sessionId, cancellationToken);
 
         using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = """
             SELECT id, type, data, time_created
             FROM session_message
@@ -112,7 +104,7 @@ internal sealed class SessionSnapshotRepository
         return entries;
     }
 
-    public long CountMessages(IReadOnlyList<string> sessionIds)
+    public long CountMessages(string databasePath, IReadOnlyList<string> sessionIds)
     {
         ArgumentNullException.ThrowIfNull(sessionIds);
         if (sessionIds.Count == 0)
@@ -120,7 +112,7 @@ internal sealed class SessionSnapshotRepository
             return 0;
         }
 
-        using var connection = CreateReadOnlyConnection();
+        using var connection = CreateReadOnlyConnection(databasePath);
         connection.Open();
 
         var idClauses = new List<string>(sessionIds.Count);
@@ -141,22 +133,29 @@ internal sealed class SessionSnapshotRepository
         return Convert.ToInt64(command.ExecuteScalar());
     }
 
-    private SqliteConnection CreateReadOnlyConnection()
+    public void EnsureSessionExists(string databasePath, string sessionId)
     {
-        if (!SnapshotExists)
-        {
-            throw new FileNotFoundException(
-                "No OpenCode snapshot exists. Refresh the copy first.",
-                _paths.SnapshotDatabasePath);
-        }
+        using var connection = CreateReadOnlyConnection(databasePath);
+        connection.Open();
 
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT 1 FROM session_v2 WHERE id = $id;";
+        command.Parameters.AddWithValue("$id", sessionId);
+        if (command.ExecuteScalar() is null)
+        {
+            throw new InvalidOperationException("That session no longer exists in OpenCode. Click Reload to update the list.");
+        }
+    }
+
+    private static SqliteConnection CreateReadOnlyConnection(string databasePath)
+    {
         var connectionString = new SqliteConnectionStringBuilder
         {
-            DataSource = _paths.SnapshotDatabasePath,
+            DataSource = databasePath,
             Mode = SqliteOpenMode.ReadOnly,
             Cache = SqliteCacheMode.Private,
             Pooling = false,
-            DefaultTimeout = 30
+            DefaultTimeout = 5
         }.ToString();
 
         return new SqliteConnection(connectionString);
@@ -164,18 +163,20 @@ internal sealed class SessionSnapshotRepository
 
     private static Dictionary<string, List<string>> ReadMessageParts(
         SqliteConnection connection,
+        SqliteTransaction transaction,
         string sessionId,
         CancellationToken cancellationToken)
     {
         var partsByMessage = new Dictionary<string, List<string>>(
             StringComparer.Ordinal);
 
-        if (!TableExists(connection, "session_part"))
+        if (!TableExists(connection, transaction, "session_part"))
         {
             return partsByMessage;
         }
 
         using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = """
             SELECT message_id, data
             FROM session_part
@@ -203,9 +204,13 @@ internal sealed class SessionSnapshotRepository
         return partsByMessage;
     }
 
-    private static bool TableExists(SqliteConnection connection, string tableName)
+    private static bool TableExists(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        string tableName)
     {
         using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = """
             SELECT 1
             FROM sqlite_master
@@ -426,7 +431,7 @@ internal sealed class SessionSnapshotRepository
             if (outputCount > 0)
             {
                 text.AppendLine();
-                text.Append($"Output stored in snapshot ({outputCount:N0} item(s)).");
+                text.Append($"Saved tool output ({outputCount:N0} item(s)).");
             }
         }
 

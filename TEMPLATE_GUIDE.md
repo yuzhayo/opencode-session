@@ -12,14 +12,14 @@ opencode-session/
 ├─ src/
 │  ├─ Program.cs            # Starts the application
 │  ├─ SessionLauncherWindow.cs # Composes the two main panels
-│  ├─ Features/Sessions/    # Session UI, snapshot logic, and reader
-│  ├─ Infrastructure/       # Workspace and data paths
+│  ├─ Features/Sessions/    # Session UI, live database reader, launch actions, and manual backup
+│  ├─ Infrastructure/       # OpenCode discovery, workspace paths, and saved layout
 │  ├─ UI/                   # Shared native UI theme
 │  └─ WindowsDarkTitleBar.cs # Makes the native Windows title bar dark
-├─ data/                    # Generated local database copy
+├─ data/                    # Saved launcher settings and optional backup
 ├─ opencode-session-launcher.csproj # Application name and packaging settings
 ├─ build.ps1                # Creates the standalone executable
-├─ refresh-opencode-snapshot.bat # Refreshes data without opening the UI
+├─ refresh-opencode-snapshot.bat # Makes a manual backup without opening the UI
 └─ dist/                    # Generated output; do not edit
 ```
 
@@ -117,7 +117,7 @@ src/
 │     ├─ SessionListPanel.cs
 │     ├─ ConversationPanel.cs
 │     ├─ SessionSnapshotService.cs
-│     └─ SessionSnapshotRepository.cs
+│     └─ SessionRepository.cs
 ├─ SessionLauncherWindow.cs
 ├─ Program.cs
 └─ WindowsDarkTitleBar.cs

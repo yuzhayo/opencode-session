@@ -8,26 +8,24 @@ internal static class Program
     private static int Main(string[] args)
     {
         var paths = new LauncherPaths();
-        var snapshotService = new SessionSnapshotService(paths);
 
         if (args.Any(argument => string.Equals(
                 argument,
                 RefreshSnapshotArgument,
                 StringComparison.OrdinalIgnoreCase)))
         {
-            return RefreshSnapshotWithoutWindow(paths, snapshotService);
+            return RefreshSnapshotWithoutWindow(paths);
         }
 
         ApplicationConfiguration.Initialize();
 
-        var repository = new SessionSnapshotRepository(paths);
+        var repository = new SessionRepository();
         var sessionLauncher = new OpenCodeSessionLauncher();
-        var deleteService = new SessionDeleteService(paths);
-        var renameService = new SessionRenameService(paths);
+        var deleteService = new SessionDeleteService();
+        var renameService = new SessionRenameService();
         var stateStore = new LauncherStateStore(paths);
 
         Application.Run(new SessionLauncherWindow(
-            snapshotService,
             repository,
             sessionLauncher,
             deleteService,
@@ -37,13 +35,11 @@ internal static class Program
         return 0;
     }
 
-    private static int RefreshSnapshotWithoutWindow(
-        LauncherPaths paths,
-        SessionSnapshotService snapshotService)
+    private static int RefreshSnapshotWithoutWindow(LauncherPaths paths)
     {
         try
         {
-            _ = snapshotService.Refresh();
+            _ = new SessionSnapshotService(paths).Refresh();
             return 0;
         }
         catch (Exception error)

@@ -17,14 +17,8 @@ internal sealed class SessionDeleteResult
 
 internal sealed class SessionDeleteService
 {
-    private readonly LauncherPaths _paths;
-
-    public SessionDeleteService(LauncherPaths paths)
-    {
-        _paths = paths;
-    }
-
     public SessionDeleteResult Delete(
+        string databasePath,
         IReadOnlyList<string> sessionIds,
         CancellationToken cancellationToken = default)
     {
@@ -36,62 +30,6 @@ internal sealed class SessionDeleteService
                 nameof(sessionIds));
         }
 
-        // The snapshot file can be swapped by a refresh, so deletes serialize
-        // against refreshes through the same mutex.
-        using var mutex = new Mutex(false, SnapshotMutex.Name);
-        if (!SnapshotMutex.TryAcquire(mutex, TimeSpan.FromSeconds(10)))
-        {
-            throw new InvalidOperationException(
-                "Another snapshot refresh is already running. Try again when it finishes.");
-        }
-
-        try
-        {
-            var livePath = OpenCodeDatabaseLocator.DiscoverDatabasePath();
-            if (!File.Exists(livePath))
-            {
-                throw new FileNotFoundException(
-                    "OpenCode reported a database path that does not exist.",
-                    livePath);
-            }
-
-            var liveResult = DeleteFromDatabase(
-                livePath,
-                sessionIds,
-                cancellationToken);
-
-            if (File.Exists(_paths.SnapshotDatabasePath))
-            {
-                try
-                {
-                    DeleteFromDatabase(
-                        _paths.SnapshotDatabasePath,
-                        sessionIds,
-                        cancellationToken);
-                }
-                catch (Exception snapshotError)
-                {
-                    throw new InvalidOperationException(
-                        "The sessions were permanently deleted from the live OpenCode database, " +
-                        "but updating the workspace snapshot failed, so they may still appear in the list until the next refresh. " +
-                        snapshotError.Message,
-                        snapshotError);
-                }
-            }
-
-            return liveResult;
-        }
-        finally
-        {
-            mutex.ReleaseMutex();
-        }
-    }
-
-    private static SessionDeleteResult DeleteFromDatabase(
-        string databasePath,
-        IReadOnlyList<string> sessionIds,
-        CancellationToken cancellationToken)
-    {
         var connectionString = new SqliteConnectionStringBuilder
         {
             DataSource = databasePath,
